@@ -436,7 +436,9 @@ use std::collections::HashMap;
     // Map/set value = 3-word inline header {buf,len,cap}
     // like Vec; entries are word-packed key words followed
     // by value words (set: key words only), linear scan.
-    // Key types: integer/bool (1 word) or str (2 words).
+    // Key types: integer/bool (1 word), str (2 words),
+    // or tuple of integer/bool elements (1 word each,
+    // nested tuples flattened; see tuple_key_supported).
     // Value type is inferred from the first insert when the
     // binding is unannotated (oracle unit 10 surface:
     // insert/get(k).copied().unwrap_or(v)/contains_key/
@@ -455,3 +457,122 @@ use std::collections::HashMap;
         let inner = elem_tstr(&v.sname);
         inner == sa_base::__INTERN_2093 || inner == sa_base::__INTERN_1965
     }
+
+    // tuple map/set keys: every element must be one
+    // word-comparable word (integer/bool, nested tuples
+    // thereof); str/float/aggregate elements would need
+    // content equality the word scan cannot give, so
+    // they stay outside the subset and fail loudly
+    pub fn tuple_key_supported(s: &str) -> bool {
+        let es = tuple_elems(s);
+        if es.is_empty() { return false; }
+        let mut i: usize = 0;
+        while i < es.len() {
+            let t = ty_of_tstr(&es[i]);
+            let ok = ty_is_int(t) || t == TY_BOOL
+                || (t == TY_TUPLE
+                    && tuple_key_supported(&es[i]));
+            if !ok { return false; }
+            i += 1;
+        }
+        true
+    }
+    // elementwise key match with the same integer-width
+    // flexibility scalar int keys already have
+    pub fn tuple_key_match(a: &str, b: &str) -> bool {
+        let ae = tuple_elems(a);
+        let be = tuple_elems(b);
+        if ae.is_empty() || ae.len() != be.len() {
+            return false;
+        }
+        let mut i: usize = 0;
+        while i < ae.len() {
+            let at = ty_of_tstr(&ae[i]);
+            let bt = ty_of_tstr(&be[i]);
+            let ok = (ty_is_int(at) && ty_is_int(bt))
+                || (at == TY_BOOL && bt == TY_BOOL)
+                || (at == TY_TUPLE && bt == TY_TUPLE
+                    && tuple_key_match(&ae[i], &be[i]));
+            if !ok { return false; }
+            i += 1;
+        }
+        true
+    }
+    // multi-word (tuple) key linear scan: entry key words
+    // at entry+0..kw, probe key words at kp+0..kw
+    pub const MAP_WORDS_SA: &str = "\
+@sla_map_find_words(hdr: ptr, kp: ptr, kw: i64, ew: i64) -> i64:
+L_ENTRY:
+    slot = stack_alloc 16
+    store slot+0, 0 as i64
+    buf = load hdr+0 as ptr
+    len = load hdr+8 as i64
+    jmp L_COND
+L_COND:
+    i = load slot+0 as i64
+    c = slt i, len
+    br c -> L_BODY, L_MISS
+L_BODY:
+    !c
+    off = mul i, ew
+    p = ptr_add buf, off
+    !off
+    store slot+8, 0 as i64
+    jmp L_WCOND
+L_WCOND:
+    j = load slot+8 as i64
+    c2 = slt j, kw
+    br c2 -> L_WBODY, L_HIT
+L_WBODY:
+    !c2
+    ep = ptr_add p, j
+    ev = load ep+0 as i64
+    !ep
+    kpp = ptr_add kp, j
+    kv = load kpp+0 as i64
+    !kpp
+    e = eq ev, kv
+    !ev
+    !kv
+    br e -> L_WNEXT, L_NEXT
+L_WNEXT:
+    !e
+    j2 = add j, 8
+    !j
+    store slot+8, j2 as i64
+    !j2
+    jmp L_WCOND
+L_NEXT:
+    !e
+    !j
+    !p
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_COND
+L_HIT:
+    !c2
+    !j
+    !p
+    !slot
+    !buf
+    !len
+    !hdr
+    !kp
+    !kw
+    !ew
+    return i
+L_MISS:
+    !c
+    !i
+    !slot
+    !buf
+    !len
+    !hdr
+    !kp
+    !kw
+    !ew
+    return -1
+
+";

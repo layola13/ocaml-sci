@@ -69,6 +69,36 @@ use std::collections::HashMap;
                 }
                 self.release_val(&v);
             }
+            if !self.is_place(node.a) {
+                // &(expr) temporary: materialize into a
+                // fresh slot and reference it (Rust temp
+                // promotion; map get(&(a, b)) key shape)
+                let v0 = self.gen_expr(node.a);
+                let v = if v0.ty == TY_STR
+                    || is_agg(v0.ty) { v0 }
+                else { self.materialize(v0) };
+                let inner_t = tstr_of(v.ty, &v.sname,
+                                      v.elem, v.len);
+                let w = self.words_of(v.ty, &inner_t,
+                                      v.elem, v.len);
+                let slot = self.fresh();
+                self.emit(&format!(
+                    "{} = stack_alloc {}", slot,
+                    if w < 1 { 8 } else { w * 8 }));
+                self.live_temps.push(slot.clone());
+                let (vty, velem, vlen) =
+                    (v.ty, v.elem, v.len);
+                self.store_val(nd, &slot, 0, v, vty,
+                               &inner_t, velem, vlen);
+                self.need_noop = true;
+                self.emit(sa_base::__INTERN_622);
+                let mut o = val(slot, TY_REF);
+                o.sname = if node.n == 1 {
+                    format!("&mut {}", inner_t)
+                } else { format!("&{}", inner_t) };
+                o.owned = false;
+                return o;
+            }
             let (base, off, ty, sname, elem, len, extra) =
                 self.gen_target(nd, node.a);
             let addr = if off == 0 { base.clone() } else {
@@ -216,11 +246,8 @@ use std::collections::HashMap;
                         || recv.ty == TY_BOOL) => {
                     self.materialize(recv)
                 }
-                TY_STR if node.s == sa_base::__INTERN_2210 && node.kids.is_empty() => {
-                    let o = val(recv.reg2.clone(), TY_I64);
-                    self.emit(&format!("!{}", recv.reg));
-                    o
-                }
+                TY_STR => self.gen_str_method(
+                    nd, node, recv),
                 _ => {
                     self.fail(nd, format!(
                         "method call on a value of type {}; \
@@ -242,6 +269,121 @@ use std::collections::HashMap;
                 i += 1;
             }
             out
+        }
+        // str/string methods (next5, stage1): string Val is
+        // (ptr, len); into_bytes/as_bytes copy bytes into a
+        // word-packed Vec<u8> (same element layout as Vec
+        // push/index), identity methods return the pair,
+        // starts/ends/contains compare bytewise via helpers.
+        // Oracle SLA subset models only len; these are a
+        // deliberate stage1 extension, Rust str semantics.
+        pub fn gen_str_method(&mut self, nd: i64,
+                              node: &Node, recv: Val) -> Val {
+            match node.s.as_str() {
+                "len" => {
+                    if !node.kids.is_empty() {
+                        self.fail(nd, String::from(
+                            "str::len expects no arguments"));
+                    }
+                    let o = val(recv.reg2.clone(), TY_I64);
+                    self.emit(&format!("!{}", recv.reg));
+                    o
+                }
+                "is_empty" => {
+                    if !node.kids.is_empty() {
+                        self.fail(nd, String::from(
+                            "str::is_empty expects no \
+                             arguments"));
+                    }
+                    let r = self.fresh();
+                    self.emit(&format!("{} = eq {}, 0", r,
+                                       recv.reg2));
+                    self.release_val(&recv);
+                    val(r, TY_BOOL)
+                }
+                "clone" | "as_str" | "to_string"
+                | "to_owned" => {
+                    if !node.kids.is_empty() {
+                        self.fail(nd, format!(
+                            "str::{} expects no arguments",
+                            node.s));
+                    }
+                    recv
+                }
+                "into_bytes" | "as_bytes" => {
+                    if !node.kids.is_empty() {
+                        self.fail(nd, format!(
+                            "str::{} expects no arguments",
+                            node.s));
+                        self.release_val(&recv);
+                        let r = self.fresh();
+                        self.emit(&format!(
+                            "{} = add 0, 0", r));
+                        return val(r, TY_I64);
+                    }
+                    self.need_str_methods = true;
+                    let hdr = self.gen_vec_new(nd);
+                    self.emit(&format!(
+                        "call @sla_str_bytes({}, &{}, {})",
+                        hdr.reg, recv.reg, recv.reg2));
+                    self.release_val(&recv);
+                    let mut o = val(hdr.reg.clone(), TY_VEC);
+                    o.sname = String::from("Vec<u8>");
+                    o.owned = false;
+                    o
+                }
+                "starts_with" | "ends_with"
+                | "contains" => {
+                    if node.kids.len() != 1 {
+                        self.fail(nd, format!(
+                            "str::{} expects one string \
+                             argument", node.s));
+                        self.release_val(&recv);
+                        let r = self.fresh();
+                        self.emit(&format!(
+                            "{} = add 0, 0", r));
+                        return val(r, TY_I64);
+                    }
+                    let a0 = self.gen_expr(node.kids[0]);
+                    let a = self.deref_str(a0);
+                    if a.ty != TY_STR {
+                        self.fail(nd, format!(
+                            "str::{} expects a string \
+                             argument, found {}", node.s,
+                            tstr_of(a.ty, &a.sname, a.elem,
+                                    a.len)));
+                    }
+                    self.need_str_methods = true;
+                    self.need_streq = true;
+                    let helper = match node.s.as_str() {
+                        "starts_with" => "sla_str_starts",
+                        "ends_with" => "sla_str_ends",
+                        _ => "sla_str_contains",
+                    };
+                    let r = self.fresh();
+                    self.emit(&format!(
+                        "{} = call @{}(&{}, {}, &{}, {})",
+                        r, helper, recv.reg, recv.reg2,
+                        a.reg, a.reg2));
+                    self.release_val(&recv);
+                    self.release_val(&a);
+                    val(r, TY_BOOL)
+                }
+                _ => {
+                    self.fail(nd, format!(
+                        "str has no method '{}' in the \
+                         sart build-sla subset (len, \
+                         is_empty, clone, as_str, \
+                         to_string, to_owned, \
+                         into_bytes, as_bytes, \
+                         starts_with, ends_with, \
+                         contains)", node.s));
+                    self.release_val(&recv);
+                    let r = self.fresh();
+                    self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                }
+            }
         }
         pub fn gen_vec_method(&mut self, nd: i64, node: &Node,
                               recv: Val) -> Val {

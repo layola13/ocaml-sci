@@ -258,6 +258,8 @@ use std::collections::HashMap;
         pub pending: Vec<Sig>,
         pub need_vec: bool,
         pub need_map: bool,
+        pub need_map_words: bool,
+        pub need_str_methods: bool,
         pub closures: Vec<(String, i64, i64)>,
         pub in_poll: bool,
         pub poll_fut: String,

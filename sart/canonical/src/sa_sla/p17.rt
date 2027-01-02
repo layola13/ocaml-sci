@@ -145,15 +145,25 @@ use std::collections::HashMap;
                     } else if ty_is_int(k.ty)
                         || k.ty == TY_BOOL {
                         kt = ty_name(k.ty);
+                    } else if k.ty == TY_TUPLE {
+                        kt = tstr_of(k.ty, &k.sname,
+                                     k.elem, k.len);
                     } else {
                         self.fail(nd, format!(
-                            "map/set keys must be str or \
-                             integer, got {}",
+                            "map/set keys must be str, \
+                             integer or tuple, got {}",
                             tstr_of(k.ty, &k.sname, k.elem,
                                     k.len)));
                         kt = String::from(sa_base::__INTERN_572);
                     }
                 }
+            }
+            if kt.starts_with('(')
+                && !tuple_key_supported(&kt) {
+                self.fail(nd, format!(
+                    "tuple map/set key {} has an element \
+                     outside the sart build-sla subset \
+                     (integer/bool elements only)", kt));
             }
             if !is_set && vt == "?" {
                 if let Some(v) = varg {
@@ -173,7 +183,11 @@ use std::collections::HashMap;
                 let kty = ty_of_tstr(&kt);
                 let ok = (kty == TY_STR && k.ty == TY_STR)
                     || (ty_is_int(kty) && ty_is_int(k.ty))
-                    || (kty == TY_BOOL && k.ty == TY_BOOL);
+                    || (kty == TY_BOOL && k.ty == TY_BOOL)
+                    || (kty == TY_TUPLE && k.ty == TY_TUPLE
+                        && tuple_key_match(&kt,
+                            &tstr_of(k.ty, &k.sname,
+                                     k.elem, k.len)));
                 if kt != "?" && !ok {
                     self.fail(nd, format!(
                         "map/set key type mismatch: expected \
@@ -216,15 +230,45 @@ use std::collections::HashMap;
             };
             (kw, vw)
         }
+        // key argument normalization: &string -> string,
+        // &scalar -> loaded value, &tuple/aggregate ->
+        // the inline words it points at (get(&(a, b)),
+        // remove(&keys[i])); by-value keys pass through
+        pub fn map_key_val(&mut self, k0: Val) -> Val {
+            let k = self.deref_str(k0);
+            if k.ty == TY_REF {
+                let inner = elem_tstr(&k.sname);
+                let ity = self.resolve_ty(
+                    ty_of_tstr(&inner), &inner);
+                if is_agg(ity) {
+                    let mut o = val(k.reg.clone(), ity);
+                    o.sname = inner;
+                    o.owned = false;
+                    return o;
+                }
+                let o = self.load_val(
+                    &k.reg, 0, ity, &inner,
+                    TY_UNKNOWN, 0);
+                self.release_val(&k);
+                return o;
+            }
+            if k.ty == TY_STR { k }
+            else { self.materialize(k) }
+        }
         // linear-scan find; borrows key regs, returns idx
         // Val (-1 when absent), caller releases it
         pub fn map_find(&mut self, hdr: &str, key: &Val,
-                        kt: &str, ew: i64) -> Val {
+                        kt: &str, ew: i64, kw: i64) -> Val {
             let r = self.fresh();
             if kt == sa_base::__INTERN_2093 || kt == sa_base::__INTERN_1965 {
                 self.emit(&format!(
                     "{} = call @sla_map_find_str({}, &{}, {}, {})",
                     r, hdr, key.reg, key.reg2, ew * 8));
+            } else if kt.starts_with('(') {
+                self.need_map_words = true;
+                self.emit(&format!(
+                    "{} = call @sla_map_find_words({}, {}, {}, {})",
+                    r, hdr, key.reg, kw * 8, ew * 8));
             } else {
                 self.emit(&format!(
                     "{} = call @sla_map_find_int({}, {}, {})",
@@ -322,9 +366,7 @@ use std::collections::HashMap;
                         return self.void_val();
                     }
                     let k00 = self.gen_expr(node.kids[0]);
-                    let k0 = self.deref_str(k00);
-                    let k = if k0.ty == TY_STR { k0 }
-                        else { self.materialize(k0) };
+                    let k = self.map_key_val(k00);
                     let v = if is_set { None } else {
                         let v0 = self.gen_expr(node.kids[1]);
                         Some(self.deref_str(v0))
@@ -339,7 +381,7 @@ use std::collections::HashMap;
                     self.emit(&format!(
                         "{} = stack_alloc {}", entry, ew * 8));
                     self.live_temps.push(entry.clone());
-                    let idx = self.map_find(&hdr, &k, &kt, ew);
+                    let idx = self.map_find(&hdr, &k, &kt, ew, kw);
                     let c = self.fresh();
                     self.emit(&format!(
                         "{} = sge {}, 0", c, idx.reg));
@@ -394,9 +436,7 @@ use std::collections::HashMap;
                         return self.void_val();
                     }
                     let k00 = self.gen_expr(node.kids[0]);
-                    let k0 = self.deref_str(k00);
-                    let k = if k0.ty == TY_STR { k0 }
-                        else { self.materialize(k0) };
+                    let k = self.map_key_val(k00);
                     let (kt, vt) = self.map_resolve(
                         nd, &mut recv, recv_node, Some(&k),
                         None);
@@ -404,7 +444,7 @@ use std::collections::HashMap;
                         &kt, &vt);
                     let ew = kw + vw;
                     let slot = self.option_slot(vw);
-                    let idx = self.map_find(&hdr, &k, &kt, ew);
+                    let idx = self.map_find(&hdr, &k, &kt, ew, kw);
                     let c = self.fresh();
                     self.emit(&format!(
                         "{} = sge {}, 0", c, idx.reg));
@@ -461,16 +501,14 @@ use std::collections::HashMap;
                         return self.void_val();
                     }
                     let k00 = self.gen_expr(node.kids[0]);
-                    let k0 = self.deref_str(k00);
-                    let k = if k0.ty == TY_STR { k0 }
-                        else { self.materialize(k0) };
+                    let k = self.map_key_val(k00);
                     let (kt, vt) = self.map_resolve(
                         nd, &mut recv, recv_node, Some(&k),
                         None);
                     let (kw, vw) = self.map_entry_words(
                         &kt, &vt);
                     let idx = self.map_find(
-                        &hdr, &k, &kt, kw + vw);
+                        &hdr, &k, &kt, kw + vw, kw);
                     let r = self.fresh();
                     self.emit(&format!(
                         "{} = sge {}, 0", r, idx.reg));
@@ -487,9 +525,7 @@ use std::collections::HashMap;
                         return self.void_val();
                     }
                     let k00 = self.gen_expr(node.kids[0]);
-                    let k0 = self.deref_str(k00);
-                    let k = if k0.ty == TY_STR { k0 }
-                        else { self.materialize(k0) };
+                    let k = self.map_key_val(k00);
                     let (kt, vt) = self.map_resolve(
                         nd, &mut recv, recv_node, Some(&k),
                         None);
@@ -510,7 +546,7 @@ use std::collections::HashMap;
                         "{} = stack_alloc {}", scratch,
                         ew * 8));
                     self.live_temps.push(scratch.clone());
-                    let idx = self.map_find(&hdr, &k, &kt, ew);
+                    let idx = self.map_find(&hdr, &k, &kt, ew, kw);
                     let c = self.fresh();
                     self.emit(&format!(
                         "{} = sge {}, 0", c, idx.reg));
