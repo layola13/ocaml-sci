@@ -53989,15 +53989,41 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       let carried = collect_carried env b in
       let env = pin_carried_strings ctx (pin_env env carried) carried in
       let saved_packed = ctx.packed_mut_views in
+      let saved_moved = Hashtbl.copy ctx.place_moved in
       (* Heap temp batch: block-local bindings die at the
          block edge (for-in synthetic collection included);
          a diverged block released on its return/break edge. *)
       let (_env', _diverged) =
         lower_scoped_stmts ctx env b
           ~cleanup:(fun env' ->
-            if not ctx.diverged then
+            if not ctx.diverged then begin
               release_owned_locals ctx (added_bindings env env')
-                ~except:[])
+                ~except:[];
+              (* shardCA: a block-local shadow moved inside
+                 the block ([let ch = ch.clone(); spawn(move
+                 || ch.close())], sq stdin pump) must not
+                 mark the outer same-named binding moved
+                 after the block; mirror the
+                 [lower_block_into] restore.  An outer
+                 binding moved without shadowing is not in
+                 the added set and stays moved. *)
+              List.iter
+                (fun (name, _) ->
+                   let dead =
+                     Hashtbl.fold
+                       (fun k _ acc ->
+                          if place_is_prefix name k then k :: acc
+                          else acc)
+                       ctx.place_moved []
+                   in
+                   List.iter (Hashtbl.remove ctx.place_moved) dead;
+                   Hashtbl.iter
+                     (fun k how ->
+                        if place_is_prefix name k then
+                          Hashtbl.replace ctx.place_moved k how)
+                     saved_moved)
+                (added_bindings env env')
+            end)
       in
       ctx.packed_mut_views <- saved_packed;
       (env, block_diverges ctx env b)

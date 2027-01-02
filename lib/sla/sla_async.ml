@@ -2041,6 +2041,15 @@ let rec infer_ty ctx env (e : expr) : ty option =
        | Some a, Some b ->
            if a = i64_ty then Some b else Some a
        | None, None -> None))
+  | Try a -> (
+      (* shardCA: [expr?] yields the Ok/Some payload, not
+         the Result/Option itself ([let ch = connect()?]
+         classified [Result<Channel, String>], and the
+         clone/spawn capture downstream packed that). *)
+      match infer_ty ctx env a with
+      | Some (Generic_ty ("Result", [ ok; _ ])) -> Some ok
+      | Some (Generic_ty ("Option", [ elem ])) -> Some elem
+      | _ -> None)
   | _ -> None
 
 (* Cross-use-site hints for a let-bound Mutex construction:
@@ -4985,7 +4994,31 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                     match info with
                     | Some { async_ret = Some elem; _ } -> VFut elem
                     | Some info -> info.sync_ret
+                    (* shardCA: derive [Clone] registers no
+                       method, so a cloned struct/enum/String
+                       classified [VOther i64] and a spawn
+                       capture of the let-bound clone was
+                       packed into an [i64] SpawnArg field
+                       (sq 14212 [ch.close()]: [i64 has no
+                       method 'close']).  Clone returns the
+                       receiver type, the mono twin
+                       ([None when mname = "clone" -> Some ty])
+                       and the [infer_ty] clone arm.  A user
+                       [clone] method above still wins. *)
+                    | None when mname = "clone" -> rv
                     | None -> VOther i64_ty)
+                (* shardCA: clone of the remaining modelled
+                   shapes (Vec/Box/Option/Result/map/tuple/
+                   array) likewise returns the receiver type;
+                   a reference receiver clones the pointee.
+                   Modelled handles with no Rust [Clone]
+                   ([VMutex]/[VGuard]/[VJoin]/futures) keep
+                   the placeholder so mono stays the loud
+                   wall. *)
+                | (VOther (Ref_ty inner | Mut_ref_ty inner), "clone")
+                  ->
+                    vty_of_ty inner
+                | (VOther _, "clone") -> rv
                 | _ -> VOther i64_ty
               in
               (* BT: a trait method called on a concrete
@@ -5670,6 +5703,22 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       | _ -> (pre, expr ~span (Deref a'), av))
   | Try a ->
       let (pre, a', av) = rw a in
+      (* shardCA: classification twin of the [infer_ty]
+         Try arm: [expr?] is the Ok/Some payload (a
+         try_lock guard unwraps to the guard).  Keeping
+         the Result classification made [let ch =
+         connect()?] bind as [Result<Channel, String>],
+         so its clone packed into an [i64]/Result
+         SpawnArg field at sq 14212. *)
+      let av =
+        match av with
+        | VOther (Generic_ty ("Result", [ ok; _ ])) ->
+            vty_of_ty ok
+        | VOther (Generic_ty ("Option", [ elem ])) ->
+            vty_of_ty elem
+        | VTryGuard elem -> VGuard elem
+        | _ -> av
+      in
       (pre, expr ~span (Try a'), av)
   | Closure (params, _cret, body) ->
       (* shardBE: the parser eta-expands an associated fn
@@ -7967,6 +8016,18 @@ and rw_assoc ctx mode env ~allow_await span tname member args =
             expr ~span (Assoc_call ("String", "new", [])),
             VScalar (Prim Sa_types.Ptr) )
       | _ -> err span "String::new takes no arguments")
+  | ("String", ("from" | "with_capacity")) -> (
+      (* shardCA: classification twin of the [infer_ty]
+         String arm; without it a let-bound
+         [String::from(..)] classified [VOther i64] and
+         its clone packed into an [i64] SpawnArg field. *)
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span (Assoc_call ("String", member, [ a' ])),
+            VScalar (Prim Sa_types.Ptr) )
+      | _ -> err span "String::from/with_capacity takes one argument")
   | ("Condvar", "new") ->
       ctx.bt_condvar_used <- true;
       if args <> [] then err span "Condvar::new takes no arguments";
