@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>dispersion</title>
+<style>body{margin:0;background:#111}canvas{display:block;width:58%!important;height:100vh!important}</style>
+<script src="../../../../../vendor/playcanvas-stable.min.js"></script>
+<script type="module">
+import * as logic from './logic.mjs';
+import { runThin } from '../../../../../host/pc_thin.mjs';
+import { showSources } from '../../../../../host/demo_page.mjs';
+runThin(pc, logic);
+showSources();
+</script>

@@ -1,0 +1,41 @@
+// demos/welcome thin .rt entry (scalar protocol form; full welcome
+// scene port pending). Entities: 0 camera, 1 directional light,
+// 2 floor plane, 3 rotating box, 4 floating sphere.
+static mut FRAME: i32 = 0;
+static mut YAW: f64 = 0.0;
+static mut BOB: f64 = 0.0;
+fn init() -> i32 {
+    FRAME = 0;
+    YAW = 0.0;
+    BOB = 0.0;
+    return 0;
+}
+fn tick(dt_micros: i32) -> i32 {
+    FRAME = FRAME + 1;
+    YAW = YAW + dt_micros as f64 * 0.00003;
+    BOB = BOB + dt_micros as f64 * 0.000001;
+    return FRAME;
+}
+fn entity_count() -> i32 { return 5; }
+fn get_scalar(entity: i32, field: i32) -> f64 {
+    if entity == 3 {
+        if field == 4 { return YAW; }
+        if field == 9 { return 0.0; }
+    }
+    if entity == 4 {
+        if field == 1 { return 1.0 + BOB; }
+        if field == 9 { return 1.0; }
+    }
+    if entity == 0 {
+        if field == 9 { return 13.0; }
+        if field == 2 { return 5.0; }
+    }
+    if entity == 1 {
+        if field == 9 { return 10.0; }
+    }
+    if entity == 2 {
+        if field == 9 { return 2.0; }
+    }
+    return 0.0;
+}
+fn main() -> i32 { return 0; }

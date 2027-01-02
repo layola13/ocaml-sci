@@ -1,0 +1,20 @@
+extern fn pc_entity() -> i32;
+extern fn pc_root() -> i32;
+extern fn pc_add_child(p: i32, c: i32) -> i32;
+extern fn pc_add_render(h: i32, kind: i32) -> i32;
+extern fn pc_add_camera(h: i32) -> i32;
+extern fn pc_add_light(h: i32, kind: i32) -> i32;
+extern fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_set_euler(h: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_rotate(h: i32, x: f64, y: f64, z: f64) -> i32;
+static mut CUBE: i32 = 0;
+fn init() -> i32 {
+    let root: i32 = pc_root();
+    let cam: i32 = pc_entity(); pc_add_camera(cam); pc_set_position(cam, 0.0, 0.0, 5.0); pc_add_child(root, cam);
+    let light: i32 = pc_entity(); pc_add_light(light, 0); pc_set_euler(light, 45.0, 45.0, 0.0); pc_add_child(root, light);
+    CUBE = pc_entity(); pc_add_render(CUBE, 0); pc_set3(CUBE, 1, 0.9, 0.35, 0.15); pc_add_child(root, CUBE);
+    return 0;
+}
+fn tick(dt_micros: i32) -> i32 { pc_rotate(CUBE, 0.0, dt_micros as f64 * 0.00003, 0.0); return 1; }
+fn main() -> i32 { return 0; }

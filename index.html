@@ -1,0 +1,74 @@
+<!doctype html><meta charset="utf-8"><title>PlayCanvas rt examples</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#141417;color:#ddd;font:14px/1.5 system-ui,sans-serif;display:flex;height:100vh;overflow:hidden}
+#left{width:230px;flex:none;background:#1b1b1f;border-right:1px solid #2a2a30;display:flex;flex-direction:column}
+#left h1{font-size:15px;margin:14px 14px 4px}#left h1 span{color:#f60;font-size:11px;background:#3a2410;padding:1px 6px;border-radius:8px}
+#search{margin:8px 12px;padding:7px 10px;background:#26262c;border:1px solid #333;border-radius:6px;color:#eee}
+#count{margin:0 14px 6px;color:#888;font-size:12px}
+#list{overflow:auto;flex:1;padding:0 8px 12px}
+.cat{color:#f60;font-weight:700;font-size:12px;letter-spacing:.06em;margin:14px 6px 4px;text-transform:uppercase}
+.item{padding:6px 8px;border-radius:6px;cursor:pointer;color:#bbb;display:flex;justify-content:space-between}
+.item:hover{background:#26262c}.item.on{background:#2e2e35;color:#f60}
+.item .st{font-size:11px;color:#666}.item.done .st{color:#4c4}
+#mid{flex:1;position:relative;background:#000}
+#frame{width:100%;height:100%;border:0}
+#hint{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(20,20,24,.85);padding:8px 16px;border-radius:8px;color:#ccc;pointer-events:none;max-width:70%;text-align:center;z-index:2}
+#right{width:38%;flex:none;background:#1a1a1e;border-left:1px solid #2a2a30;display:flex;flex-direction:column}
+#right h2{font-size:14px;margin:14px}
+#tabs{display:flex;gap:4px;padding:0 10px 8px}
+#tabs button{background:#2a2a30;color:#ccc;border:0;padding:5px 14px;border-radius:6px;cursor:pointer;font:12px monospace}
+#tabs button.on{background:#3d3d46;color:#fff}
+#code{margin:0;padding:12px;overflow:auto;flex:1;font:12px/1.55 monospace;white-space:pre;color:#cde}
+</style>
+<div id="left"><h1>Examples <span>rt→sla→sa→js</span></h1>
+<input id="search" placeholder="Search, category:, example:">
+<div id="count"></div><div id="list"></div></div>
+<div id="mid"><div id="hint">bevy 架构 + rt→sla→sa→js 薄映射 · PlayCanvas demos</div><iframe id="frame"></iframe></div>
+<div id="right"><h2>Code</h2><div id="tabs">
+<button data-f="main.rt" class="on">main.rt</button><button data-f="main.sla">main.sla</button>
+</div><pre id="code"></pre></div>
+<script type="module">
+const inv = await (await fetch('./examples-inventory.json')).json();
+const done = new Set(['demos/welcome','graphics/model-textured-box','materials/anisotropy-disc','materials/anisotropy-lamp','materials/anisotropy-rotation','materials/anisotropy-strength','materials/clear-coat','materials/diffuse-transmission','materials/dispersion','materials/transmission-roughness','misc/hello-thin','misc/hello-world']);
+const list = document.getElementById('list'), frame = document.getElementById('frame'),
+      code = document.getElementById('code'), count = document.getElementById('count');
+let cur = 'misc/hello-world', curFile = 'main.rt';
+const total = Object.values(inv).reduce((a,b)=>a+b.length,0);
+count.textContent = done.size + ' / ' + total + ' examples ported';
+async function showCode(){
+  const r = await fetch('./examples/src/examples/' + cur + '/' + curFile);
+  code.textContent = r.ok ? await r.text() : '(not ported yet)';
+}
+function select(path, el){
+  cur = path;
+  document.querySelectorAll('.item').forEach(i=>i.classList.toggle('on', i===el));
+  frame.src = './examples/src/examples/' + path + '/?embed=1';
+  location.hash = '#/' + path;
+  showCode();
+}
+for (const [cat, names] of Object.entries(inv)) {
+  const h = document.createElement('div'); h.className='cat'; h.textContent = cat; list.appendChild(h);
+  for (const name of names) {
+    const path = cat + '/' + name;
+    const d = document.createElement('div');
+    d.className = 'item' + (done.has(path) ? ' done' : '');
+    d.dataset.path = path;
+    d.innerHTML = '<span>' + name + '</span><span class="st">' + (done.has(path) ? 'rt ✓' : '—') + '</span>';
+    d.onclick = () => select(path, d);
+    list.appendChild(d);
+  }
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
+  curFile = b.dataset.f;
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on', x===b));
+  showCode();
+});
+document.getElementById('search').oninput = e => {
+  const q = e.target.value.toLowerCase();
+  document.querySelectorAll('.item').forEach(i =>
+    i.style.display = i.dataset.path.includes(q) ? '' : 'none');
+};
+const start = location.hash.replace('#/','');
+const startEl = document.querySelector('.item[data-path="' + (done.has(start) ? start : cur) + '"]');
+if (startEl) select(startEl.dataset.path, startEl);
+</script>

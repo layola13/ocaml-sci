@@ -1,0 +1,36 @@
+// misc/hello-world thin port: box + camera + directional light,
+// rotate(10,20,30) deg/sec. Original: playcanvas/engine
+// examples/src/examples/misc/hello-world/example.mjs
+extern fn pc_entity() -> i32;
+extern fn pc_root() -> i32;
+extern fn pc_add_child(p: i32, c: i32) -> i32;
+extern fn pc_add_render(h: i32, kind: i32) -> i32;
+extern fn pc_add_camera(h: i32) -> i32;
+extern fn pc_add_light(h: i32, kind: i32) -> i32;
+extern fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_set_euler(h: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_rotate(h: i32, x: f64, y: f64, z: f64) -> i32;
+static mut BOX: i32 = 0;
+fn init() -> i32 {
+    let root: i32 = pc_root();
+    BOX = pc_entity();
+    pc_add_render(BOX, 0);
+    pc_add_child(root, BOX);
+    let camera: i32 = pc_entity();
+    pc_add_camera(camera);
+    pc_set3(camera, 33, 0.5, 0.6, 0.9);
+    pc_add_child(root, camera);
+    pc_set_position(camera, 0.0, 0.0, 3.0);
+    let light: i32 = pc_entity();
+    pc_add_light(light, 0);
+    pc_add_child(root, light);
+    pc_set_euler(light, 45.0, 0.0, 0.0);
+    return 0;
+}
+fn tick(dt_micros: i32) -> i32 {
+    let dt: f64 = dt_micros as f64 * 0.000001;
+    pc_rotate(BOX, 10.0 * dt, 20.0 * dt, 30.0 * dt);
+    return 1;
+}
+fn main() -> i32 { return 0; }

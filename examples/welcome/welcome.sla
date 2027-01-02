@@ -1,0 +1,88 @@
+static mut FRAME: i32 = 0;
+static mut ANGLE: f64 = 0.0;
+static mut BALL_Y: f64 = 1.0;
+static mut BALL_DIR: f64 = 1.0;
+fn init() -> i32 { FRAME = 0; ANGLE = 0.0; BALL_Y = 1.0; BALL_DIR = 1.0; return 0; }
+fn tick(dt_micros: i32) -> i32 {
+    FRAME = FRAME + 1;
+    ANGLE = ANGLE + dt_micros as f64 * 0.00003;
+    BALL_Y = BALL_Y + BALL_DIR * dt_micros as f64 * 0.000001;
+    if BALL_Y > 1.6 { BALL_DIR = 0.0 - 1.0; }
+    if BALL_Y < 0.6 { BALL_DIR = 1.0; }
+    return FRAME;
+}
+fn entity_count() -> i32 { return 5; }
+fn get_scalar(entity: i32, field: i32) -> f64 {
+    if field == 19 { return 1.0; }
+    if entity == 0 {
+        if field == 1 { return 2.0; }
+        if field == 2 { return 7.0; }
+        if field == 3 { return 0.0 - 12.0; }
+        if field == 6 { return 1.0; }
+        if field == 7 { return 1.0; }
+        if field == 8 { return 1.0; }
+        if field == 9 { return 13.0; }
+        if field == 10 { return 55.0; }
+        if field == 11 { return 0.1; }
+        if field == 12 { return 100.0; }
+        if field == 13 { return 0.15; }
+        if field == 14 { return 0.19; }
+        if field == 15 { return 0.2; }
+        return 0.0;
+    }
+    if entity == 1 {
+        if field == 3 { return 45.0; }
+        if field == 4 { return 35.0; }
+        if field == 6 { return 1.0; }
+        if field == 7 { return 1.0; }
+        if field == 8 { return 1.0; }
+        if field == 9 { return 10.0; }
+        if field == 10 { return 1.0; }
+        if field == 11 { return 0.97; }
+        if field == 12 { return 0.94; }
+        if field == 13 { return 1.2; }
+        return 0.0;
+    }
+    if entity == 2 {
+        if field == 1 { return 0.0 - 0.55; }
+        if field == 6 { return 14.0; }
+        if field == 7 { return 1.0; }
+        if field == 8 { return 14.0; }
+        if field == 9 { return 2.0; }
+        if field == 10 { return 0.16; }
+        if field == 11 { return 0.19; }
+        if field == 12 { return 0.2; }
+        if field == 18 { return 0.6; }
+        return 0.0;
+    }
+    if entity == 3 {
+        if field == 0 { return 0.0 - 1.1; }
+        if field == 4 { return ANGLE; }
+        if field == 6 { return 1.1; }
+        if field == 7 { return 1.1; }
+        if field == 8 { return 1.1; }
+        if field == 9 { return 0.0; }
+        if field == 10 { return 0.9; }
+        if field == 11 { return 0.35; }
+        if field == 12 { return 0.15; }
+        if field == 18 { return 0.7; }
+        return 0.0;
+    }
+    if field == 0 { return 1.2; }
+    if field == 1 { return BALL_Y; }
+    if field == 3 { return ANGLE * 0.7; }
+    if field == 6 { return 1.0; }
+    if field == 7 { return 1.0; }
+    if field == 8 { return 1.0; }
+    if field == 9 { return 1.0; }
+    if field == 10 { return 0.2; }
+    if field == 11 { return 0.55; }
+    if field == 12 { return 0.95; }
+    if field == 13 { return 0.4; }
+    if field == 14 { return 0.1; }
+    if field == 15 { return 0.3; }
+    if field == 16 { return 0.6; }
+    if field == 18 { return 0.85; }
+    return 0.0;
+}
+fn main() -> i32 { return 0; }

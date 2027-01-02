@@ -1,0 +1,41 @@
+// materials/clear-coat thin port (camera controls -> fixed lookAt;
+// drag-orbit host face pending). Original: playcanvas/engine
+// examples/src/examples/materials/clear-coat/example.mjs
+extern fn pc_entity() -> i32;
+extern fn pc_root() -> i32;
+extern fn pc_add_child(p: i32, c: i32) -> i32;
+extern fn pc_add_camera(h: i32) -> i32;
+extern fn pc_add_light(h: i32, kind: i32) -> i32;
+extern fn pc_set_position(h: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_set_euler(h: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_set_scale(h: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_set(h: i32, prop: i32, v: f64) -> i32;
+extern fn pc_set3(h: i32, prop: i32, x: f64, y: f64, z: f64) -> i32;
+extern fn pc_load_model(h: i32, asset: i32) -> i32;
+extern fn pc_set_env(asset: i32, intensity: f64) -> i32;
+extern fn pc_look_at(h: i32, x: f64, y: f64, z: f64) -> i32;
+fn init() -> i32 {
+    let root: i32 = pc_root();
+    pc_set_env(3, 1.5);
+    let model: i32 = pc_entity();
+    pc_load_model(model, 2);
+    pc_set_euler(model, 0.0, 90.0, 0.0);
+    pc_set_position(model, 0.0, 0.0, 1.0);
+    pc_set_scale(model, 0.8, 0.8, 0.8);
+    pc_add_child(root, model);
+    let camera: i32 = pc_entity();
+    pc_add_camera(camera);
+    pc_set_position(camera, 12.35, 0.0 - 0.82, 2.7);
+    pc_add_child(root, camera);
+    pc_look_at(camera, 0.4, 0.24, 2.7);
+    let light: i32 = pc_entity();
+    pc_add_light(light, 0);
+    pc_set3(light, 20, 1.0, 1.0, 0.0);
+    pc_set(light, 25, 0.0);
+    pc_set(light, 21, 1.0);
+    pc_set_euler(light, 45.0, 180.0, 0.0);
+    pc_add_child(root, light);
+    return 0;
+}
+fn tick(dt_micros: i32) -> i32 { return 1; }
+fn main() -> i32 { return 0; }
