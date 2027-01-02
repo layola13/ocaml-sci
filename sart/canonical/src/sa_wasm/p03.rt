@@ -760,7 +760,7 @@ use std::collections::HashMap;
     // key shape: fallible = [status i64, value] with a
     // void payload occupying an i64 slot (sig_types shape).
     pub fn parse_carried(ctx: &mut Ctx, s: &str)
-        -> Option<(Vec<u8>, Vec<u8>, bool)> {
+        -> Option<(Vec<u8>, Vec<u8>, bool, bool)> {
         let mut t = String::from(s.trim());
         if t.starts_with(':') {
             t = String::from(t[1..].trim());
@@ -807,6 +807,17 @@ use std::collections::HashMap;
         }
         let rt = if result_text.is_empty() { 0 }
                  else { carried_wty(&result_text) };
+        // sort_probe: carried token keeps i32/u32 apart
+        let ret_unsigned = {
+            let mut t = String::from(result_text.trim());
+            match t.rfind(':') {
+                Some(i) => {
+                    t = String::from(t[i + 1..].trim());
+                }
+                None => {}
+            }
+            t.as_str() == sa_base::__INTERN_1967
+        };
         let mut results: Vec<u8> = Vec::new();
         if fallible {
             results.push(TY_I64);
@@ -814,7 +825,7 @@ use std::collections::HashMap;
         } else if rt != 0 {
             results.push(rt);
         }
-        Some((params, results, fallible))
+        Some((params, results, fallible, ret_unsigned))
     }
 
     // Arg type hint: 0 = immediate (fits any int param),
