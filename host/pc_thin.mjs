@@ -404,6 +404,7 @@ export function runThin(pc, logic, opts = {}) {
   if (!opts.canvas) document.body.append(canvas);
   pc.WasmModule.setConfig('DracoDecoderModule', { glueUrl: '../../../../../assets/wasm/draco/draco.wasm.js', wasmUrl: '../../../../../assets/wasm/draco/draco.wasm.wasm', fallbackUrl: '../../../../../assets/wasm/draco/draco.js' });
   const app = new pc.Application(canvas, opts.appOptions || {});
+  app.scene.clusteredLightingEnabled = true;
   app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
   app.setCanvasResolution(pc.RESOLUTION_AUTO);
   const host = createThinHost(pc, app);
