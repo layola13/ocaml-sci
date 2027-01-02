@@ -245,7 +245,7 @@ function sys_argv(i) {\n\
   return sa_argv_ptrs[k];\n\
 }\n\
 function sa_init_argv() {\n\
-  const argv = (typeof process !== \"undefined\" && process.argv) ? process.argv : [];\n\
+  const argv = (typeof process !== \"undefined\" && process.argv) ? process.argv.slice(1) : [];\n\
   const enc = new TextEncoder();\n\
   for (const a of argv) {\n\
     const b = enc.encode(a);\n\
