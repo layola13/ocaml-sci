@@ -25,11 +25,11 @@ export const ASSET = [
   'assets/models/bitmoji.glb', // 21
   'assets/animations/bitmoji/idle.glb', // 22
   'assets/animations/bitmoji/win-dance.glb', // 23
-  'assets/models/car-concept.glb', // 24
-  'assets/models/car-showroom.glb', // 25
-  'assets/cubemaps/car-showroom-env-atlas.png', // 26
+  null, // 24 moved to RT named extern
+  null, // 25 moved to RT named extern
+  null, // 26 moved to RT named extern
   'assets/textures/spark.png', // 27
-  'assets/cubemaps/studio-env-atlas.png', // 28
+  null, // 28 moved to RT named extern
 ];
 const f64 = bits => { const b = new ArrayBuffer(8); new DataView(b).setBigUint64(0, BigInt.asUintN(64, bits), true); return new DataView(b).getFloat64(0, true); };
 const i32 = v => Number(BigInt.asIntN(32, v));
@@ -43,6 +43,8 @@ export function createThinHost(pc, app) {
   addEventListener('wheel', e => input.wheel += Math.sign(e.deltaY)); // handle -> {e, mat}
   const put = o => { objs.push(o); return BigInt(objs.length - 1); };
   const get = h => objs[i32(h)];
+  const envAtlas = (url, intensity) => { const asset = new pc.Asset(url, 'texture', { url: '/' + url }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false }); app.assets.add(asset); asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); }); app.assets.load(asset); return 0n; };
+  const loadModel = (h, url) => { const asset = new pc.Asset(url, 'container', { url: '/' + url }); app.assets.add(asset); asset.on('error', e => console.error('pc-thin asset error', url, e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); }); app.assets.load(asset); return 0n; };
   const tracked = [];
   const host = {
     pc_new_Entity: () => put({ e: new pc.Entity() }),
@@ -113,14 +115,9 @@ export function createThinHost(pc, app) {
         pc_light_color: ([h,x,y,z]) => { get(h).e.light.color.set(f64(x),f64(y),f64(z)); return 0n; },
     pc_set: ([h, prop, v]) => { setProp(pc, app, get(h), i32(prop), f64(v)); return 0n; },
     pc_set3: ([h, prop, x, y, z]) => { setProp3(pc, app, get(h), i32(prop), f64(x), f64(y), f64(z)); return 0n; },
-    pc_scene_envAtlas: ([id, intensity]) => {
-      const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
-      const asset = new pc.Asset(url, 'texture', { url: '/' + url }, { type: pc.TEXTURETYPE_RGBP, mipmaps: false });
-      app.assets.add(asset);
-      asset.ready(a => { app.scene.envAtlas = a.resource; app.scene.skybox = null; app.scene.skyboxIntensity = f64(intensity); });
-      app.assets.load(asset);
-      return 0n;
-    },
+    pc_scene_envAtlas: ([id, intensity]) => { const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id); return envAtlas(url, intensity); },
+    pc_scene_envAtlas_studio: ([intensity]) => envAtlas('assets/cubemaps/studio-env-atlas.png', intensity),
+    pc_scene_envAtlas_car_showroom: ([intensity]) => envAtlas('assets/cubemaps/car-showroom-env-atlas.png', intensity),
     pc_lookAt: ([h, x, y, z]) => { get(h).e.lookAt(f64(x), f64(y), f64(z)); return 0n; },
     pc_load_scene: ([h, id]) => {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
@@ -354,14 +351,9 @@ export function createThinHost(pc, app) {
       src.e.addChild(e); return 0n;
     },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },
-    pc_load_model: ([h, id]) => {
-      const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
-      const asset = new pc.Asset(url, 'container', { url: '/' + url });
-      app.assets.add(asset);
-      asset.on('error', e => console.error('pc-thin asset error', url, e)); asset.ready(a => { get(h).asset = a; get(h).e.addChild(a.resource.instantiateRenderEntity()); });
-      app.assets.load(asset);
-      return 0n;
-    },
+    pc_load_model: ([h, id]) => { const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id); return loadModel(h, url); },
+    pc_load_model_car_concept: ([h]) => loadModel(h, 'assets/models/car-concept.glb'),
+    pc_load_model_car_showroom: ([h]) => loadModel(h, 'assets/models/car-showroom.glb'),
     pc_model_material: ([h, nameId]) => {
       const names = ['Glass','Floor','PlatformTop','Wall','Ceiling','Panel','LightStrip','Headlight','Brakelight','Dashboard'];
       const a = get(h).asset; if (!a) return -3n;

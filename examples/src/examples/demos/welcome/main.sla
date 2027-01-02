@@ -44,7 +44,7 @@ fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
 }
 fn init() -> i32 {
     let root: i32 = pc_app_root();
-    pc_scene_envAtlas(28, 0.25);
+    pc_scene_envAtlas_studio(0.25);
     pc_scene_skyboxIntensity(root, 0.25);
     pc_scene_fogType(root, 3.0);
     pc_scene_fogColor(root, 0.149, 0.188, 0.204);
