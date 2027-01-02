@@ -648,6 +648,7 @@ use std::collections::HashMap;
             tmp: 0, tmp2: 0, tmpf: 0,
             fname: s.fname.clone(), err: String::new(),
             roots: wasm_alloc_roots(m, s, lo, hi),
+            reg_bits: HashMap::new(),
         };
         let mut i: usize = 0;
         while i < s.params.len() {
@@ -822,12 +823,17 @@ use std::collections::HashMap;
                     | OpKind::Op_fdiv | OpKind::Op_fneg
                     | OpKind::Op_sitofp | OpKind::Op_uitofp
                     | OpKind::Op_fptrunc | OpKind::Op_fpext => TY_F64,
-                    OpKind::Op_bitcast => match a {
+                    OpKind::Op_bitcast => match target_ty {
+                        Some(PrimType::F32)
+                        | Some(PrimType::F64) => TY_F64,
+                        Some(_) => TY_I64,
+                        None => match a {
                         Value::Reg(n__id) => { let n = sa_base::syntax::name_str(*n__id); 
                             if reg_type(f, n) == TY_F64 { TY_I64 }
                             else { TY_F64 } }
                         Value::Float_lit(_) => TY_I64,
                         _ => TY_F64,
+                        }
                     },
                     _ => TY_I64,
                 };
