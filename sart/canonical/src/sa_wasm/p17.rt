@@ -164,10 +164,12 @@ pub const GLUE_FDWRITE: &str = r#"  // family-fdwrite: see p17 header. State is
       odv.setUint32(4 * i, v >>> 0, true));
     return out;
   }
-  // Pure-JS SHA-512 (FIPS 180-4, BigInt words),
-  // browser-safe; hash_digest (p12) alongside
-  // sha256/sha1/md5. No node:crypto.
-  function saSha512(bytes) {
+  // Pure-JS SHA-512/SHA-384 (FIPS 180-4, BigInt
+  // words; is384 selects the SHA-384 IV and
+  // truncates to 48 bytes), browser-safe;
+  // hash_digest (p12) alongside sha256/sha1/md5.
+  // No node:crypto.
+  function saSha512(bytes, is384) {
     const K = [0x428a2f98d728ae22n,0x7137449123ef65cdn,
       0xb5c0fbcfec4d3b2fn,0xe9b5dba58189dbbcn,
       0x3956c25bf348b538n,0x59f111f1b605d019n,
@@ -208,10 +210,15 @@ pub const GLUE_FDWRITE: &str = r#"  // family-fdwrite: see p17 header. State is
       0x3c9ebe0a15c9bebcn,0x431d67c49c100d4cn,
       0x4cc5d4becb3e42b6n,0x597f299cfc657e2an,
       0x5fcb6fab3ad6faecn,0x6c44198c4a475817n];
-    let h = [0x6a09e667f3bcc908n,0xbb67ae8584caa73bn,
-      0x3c6ef372fe94f82bn,0xa54ff53a5f1d36f1n,
-      0x510e527fade682d1n,0x9b05688c2b3e6c1fn,
-      0x1f83d9abfb41bd6bn,0x5be0cd19137e2179n];
+    let h = is384
+      ? [0xcbbb9d5dc1059ed8n,0x629a292a367cd507n,
+        0x9159015a3070dd17n,0x152fecd8f70e5939n,
+        0x67332667ffc00b31n,0x8eb44a8768581511n,
+        0xdb0c2e0d64f98fa7n,0x47b5481dbefa4fa4n]
+      : [0x6a09e667f3bcc908n,0xbb67ae8584caa73bn,
+        0x3c6ef372fe94f82bn,0xa54ff53a5f1d36f1n,
+        0x510e527fade682d1n,0x9b05688c2b3e6c1fn,
+        0x1f83d9abfb41bd6bn,0x5be0cd19137e2179n];
     const M = (1n << 64n) - 1n;
     const rr = (x, n) => ((x >> n) | (x << (64n - n))) & M;
     const total = (((bytes.length + 17 + 127) >> 7) << 7);
@@ -246,6 +253,6 @@ pub const GLUE_FDWRITE: &str = r#"  // family-fdwrite: see p17 header. State is
     const out = new Uint8Array(64);
     const odv = new DataView(out.buffer);
     h.forEach((v,i) => odv.setBigUint64(8*i, v));
-    return out;
+    return is384 ? out.slice(0, 48) : out;
   }
 "#;
