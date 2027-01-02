@@ -270797,6 +270797,466 @@ SA_CORE_LINK uint64_t sa_std_process_spawn_stream_command_ext_pidfd(void) {
        && Util.contains line "\"ref_fallback\":0"
      in
      with_report = without && reported);
+  (* stream231 (user release 2026-12-31 18:30):
+     merged small families
+     sa_std_quic_buffer_len/
+     sa_std_quic_capabilities_json/
+     sa_std_quic_constants_json/
+     sa_std_read/
+     sa_std_tls_client_config_add_ca_file/
+     sa_std_tls_client_config_add_ca_memory/
+     sa_std_tls_client_config_free/
+     sa_std_tls_client_config_new/
+     sa_std_tls_client_config_set_insecure_no_verification/
+     sa_std_tls_client_config_set_server_name
+     (10 names, residual order after
+     sa_std_quic_buffer_free)
+     registration arms.  10 single-helper
+     value arms, no
+     conditional ref, no status, guards
+     mirror emit_core:
+     per-name minim uncovered 1 -> 0,
+     combined minim aligned 832 -> 842,
+     generated C bytes unchanged (md5
+     pinned in RESULT). *)
+
+  let blocklist231_src =
+    {|@extern sa_std_quic_buffer_len(p0: u64) -> i32
+@extern sa_std_quic_capabilities_json(p0: u64) -> i32
+@extern sa_std_quic_constants_json(p0: u64) -> i32
+@extern sa_std_read(p0: u64, p1: u64, p2: u64, p3: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_file(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_std_tls_client_config_add_ca_memory(p0: u64, p1: u64, p2: u64) -> i32
+@extern sa_std_tls_client_config_free(p0: u64) -> i32
+@extern sa_std_tls_client_config_new(p0: u64) -> i32
+@extern sa_std_tls_client_config_set_insecure_no_verification(p0: u64, p1: u64) -> i32
+@extern sa_std_tls_client_config_set_server_name(p0: u64, p1: u64, p2: u64) -> i32
+@main() -> i32:
+L_ENTRY:
+    v0 = call @sa_std_quic_buffer_len(0)
+    !v0
+    v1 = call @sa_std_quic_capabilities_json(0)
+    !v1
+    v2 = call @sa_std_quic_constants_json(0)
+    !v2
+    v3 = call @sa_std_read(0, 0, 0, 0)
+    !v3
+    v4 = call @sa_std_tls_client_config_add_ca_file(0, 0, 0)
+    !v4
+    v5 = call @sa_std_tls_client_config_add_ca_memory(0, 0, 0)
+    !v5
+    v6 = call @sa_std_tls_client_config_free(0)
+    !v6
+    v7 = call @sa_std_tls_client_config_new(0)
+    !v7
+    v8 = call @sa_std_tls_client_config_set_insecure_no_verification(0, 0)
+    !v8
+    v9 = call @sa_std_tls_client_config_set_server_name(0, 0, 0)
+    !v9
+    return 0
+|}
+  in
+  check "blocklist231 merged10_family_covers"
+    (let m = shrink76_load blocklist231_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     let fam = a.Emit_c.bla_family in
+     piece_groups = []
+     && List.for_all (fun f -> f.Emit_c.fs_cut) families
+     && List.sort compare
+          (List.filter_map
+             (fun f ->
+                let d = f.Emit_c.fs_decl in
+                if d.Emit_c.fam_name = "extern_core"
+                   && f.Emit_c.fs_cut
+                   && List.exists
+                        (fun n ->
+                           List.mem n
+                             [ "sa_std_quic_buffer_len"; "sa_std_quic_capabilities_json"; "sa_std_quic_constants_json"; "sa_std_read"; "sa_std_tls_client_config_add_ca_file"; "sa_std_tls_client_config_add_ca_memory"; "sa_std_tls_client_config_free"; "sa_std_tls_client_config_new"; "sa_std_tls_client_config_set_insecure_no_verification"; "sa_std_tls_client_config_set_server_name" ])
+                        d.Emit_c.fam_root_names
+                then
+                  Some
+                    ( d.Emit_c.fam_root_names,
+                      d.Emit_c.fam_droppable_names,
+                      d.Emit_c.fam_unnamed_root,
+                      d.Emit_c.fam_refs,
+                      d.Emit_c.fam_unnamed_refs,
+                      List.length f.Emit_c.fs_pieces,
+                      f.Emit_c.fs_ws_prefix,
+                      String.sub text f.Emit_c.fs_start 13,
+                      String.sub text
+                        (f.Emit_c.fs_stop - 2) 2 )
+                else None)
+             families)
+        = [
+            ( [ "sa_std_quic_buffer_len" ], [], false,
+              [ ( "sa_std_quic_buffer_len",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_probe_len";
+                    "sa_p0";
+                    "sa_std_quic_buffer_len" ] ) ],
+              [], 1, 2, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_quic_capabilities_json" ], [], false,
+              [ ( "sa_std_quic_capabilities_json",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_probe_const";
+                    "sa_p0";
+                    "sa_std_quic_capabilities_json" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_quic_constants_json" ], [], false,
+              [ ( "sa_std_quic_constants_json",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_probe_const";
+                    "sa_p0";
+                    "sa_std_quic_constants_json" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_read" ], [], false,
+              [ ( "sa_std_read",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_fs_std_read";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_p3";
+                    "sa_std_read" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_tls_client_config_add_ca_file" ], [], false,
+              [ ( "sa_std_tls_client_config_add_ca_file",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_oc1_add_ca";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_std_tls_client_config_add_ca_file" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_tls_client_config_add_ca_memory" ], [], false,
+              [ ( "sa_std_tls_client_config_add_ca_memory",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_oc1_add_ca";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_std_tls_client_config_add_ca_memory" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_tls_client_config_free" ], [], false,
+              [ ( "sa_std_tls_client_config_free",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_oc1_cfg_free";
+                    "sa_p0";
+                    "sa_std_tls_client_config_free" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_tls_client_config_new" ], [], false,
+              [ ( "sa_std_tls_client_config_new",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_oc1_cfg_new";
+                    "sa_p0";
+                    "sa_std_tls_client_config_new" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_tls_client_config_set_insecure_no_verification" ], [], false,
+              [ ( "sa_std_tls_client_config_set_insecure_no_verification",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_oc1_set_flag";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_std_tls_client_config_set_insecure_no_verification" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" );
+            ( [ "sa_std_tls_client_config_set_server_name" ], [], false,
+              [ ( "sa_std_tls_client_config_set_server_name",
+                  [ "SA_CORE_LINK";
+                    "sa_cx_oc1_set_name";
+                    "sa_p0";
+                    "sa_p1";
+                    "sa_p2";
+                    "sa_std_tls_client_config_set_server_name" ] ) ],
+              [], 1, 1, "SA_CORE_LINK ", "}\n" ) ]
+     && fam.Emit_c.fr_aligned = 842
+     && fam.Emit_c.fr_uncovered = 0
+     && fam.Emit_c.fr_uncovered_list = []
+     && fam.Emit_c.fr_named_aligned = 521
+     && fam.Emit_c.fr_unnamed_aligned = 321
+     && fam.Emit_c.fr_families = 25
+     && fam.Emit_c.fr_declared_names = 501
+     && fam.Emit_c.fr_name_mismatch = 0
+     && fam.Emit_c.fr_verdict_mismatch = 0
+     && fam.Emit_c.fr_straddle = 0
+     && fam.Emit_c.fr_declared_missing = 0
+     && fam.Emit_c.fr_overlap_entries = 0
+     && fam.Emit_c.fr_overlap_names = 0
+     && fam.Emit_c.fr_span_overlap = 0
+     && a.Emit_c.bla_fam_verdict_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_covered = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_from_family
+        = fam.Emit_c.fr_aligned
+     && a.Emit_c.bla_ref_group_missing = 0
+     && a.Emit_c.bla_ref_group_extra = 0
+     && a.Emit_c.bla_ref_closure_missing = 0
+     && a.Emit_c.bla_ref_closure_extra_entry = 0
+     && a.Emit_c.bla_ref_decl_missing = 0
+     && a.Emit_c.bla_ref_fallback = 0
+     && a.Emit_c.bla_span_covered = 842
+     && a.Emit_c.bla_span_exact = 842
+     && a.Emit_c.bla_span_ws_diff = 0
+     && a.Emit_c.bla_span_fallback = 0
+     && a.Emit_c.bla_span_piece_covered = 0
+     && a.Emit_c.bla_fine_anchored = 842
+     && a.Emit_c.bla_fine_derived = 0
+     && a.Emit_c.bla_span_from_family
+        = fam.Emit_c.fr_aligned);
+  check "blocklist231 merged10_decl_conditional"
+    (let roots src =
+       let m = shrink76_load src in
+       let (_, _, families, _) =
+         Emit_c.emit_c_full_blocks_pieces m
+       in
+       List.sort compare
+         (List.concat_map
+            (fun f ->
+               let d = f.Emit_c.fs_decl in
+               if d.Emit_c.fam_name = "extern_core"
+               then
+                 List.filter
+                   (fun n ->
+                      List.mem n
+                        [ "sa_std_quic_buffer_len";
+                          "sa_std_quic_capabilities_json";
+                          "sa_std_quic_constants_json";
+                          "sa_std_read";
+                          "sa_std_tls_client_config_add_ca_file";
+                          "sa_std_tls_client_config_add_ca_memory";
+                          "sa_std_tls_client_config_free";
+                          "sa_std_tls_client_config_new";
+                          "sa_std_tls_client_config_set_insecure_no_verification";
+                          "sa_std_tls_client_config_set_server_name"])
+                   d.Emit_c.fam_root_names
+               else [])
+            families)
+     in
+     let decl name params =
+       "@extern " ^ name ^ "(" ^ params ^ ") -> i32\n"
+       ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     in
+     roots "@main() -> i32:\nL_ENTRY:\n    return 0\n"
+     = []
+     && roots (decl "sa_std_quic_buffer_len" "")
+        = []
+     && roots (decl "sa_std_quic_buffer_len" "a: u64")
+        = [ "sa_std_quic_buffer_len" ]
+     && roots (decl "sa_std_quic_capabilities_json" "")
+        = []
+     && roots (decl "sa_std_quic_capabilities_json" "a: u64")
+        = [ "sa_std_quic_capabilities_json" ]
+     && roots (decl "sa_std_quic_constants_json" "")
+        = []
+     && roots (decl "sa_std_quic_constants_json" "a: u64")
+        = [ "sa_std_quic_constants_json" ]
+     && roots (decl "sa_std_read" "a: u64, b: u64, c: u64")
+        = []
+     && roots (decl "sa_std_read" "a: u64, b: u64, c: u64, d: u64")
+        = [ "sa_std_read" ]
+     && roots (decl "sa_std_tls_client_config_add_ca_file" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_std_tls_client_config_add_ca_file" "a: u64, b: u64, c: u64")
+        = [ "sa_std_tls_client_config_add_ca_file" ]
+     && roots (decl "sa_std_tls_client_config_add_ca_memory" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_std_tls_client_config_add_ca_memory" "a: u64, b: u64, c: u64")
+        = [ "sa_std_tls_client_config_add_ca_memory" ]
+     && roots (decl "sa_std_tls_client_config_free" "")
+        = []
+     && roots (decl "sa_std_tls_client_config_free" "a: u64")
+        = [ "sa_std_tls_client_config_free" ]
+     && roots (decl "sa_std_tls_client_config_new" "")
+        = []
+     && roots (decl "sa_std_tls_client_config_new" "a: u64")
+        = [ "sa_std_tls_client_config_new" ]
+     && roots (decl "sa_std_tls_client_config_set_insecure_no_verification" "a: u64")
+        = []
+     && roots (decl "sa_std_tls_client_config_set_insecure_no_verification" "a: u64, b: u64")
+        = [ "sa_std_tls_client_config_set_insecure_no_verification" ]
+     && roots (decl "sa_std_tls_client_config_set_server_name" "a: u64, b: u64")
+        = []
+     && roots (decl "sa_std_tls_client_config_set_server_name" "a: u64, b: u64, c: u64")
+        = [ "sa_std_tls_client_config_set_server_name" ]
+     && roots
+          (decl "sa_std_tls_client_config_set_server_name"
+             "a: u64, b: u64, c: u64, d: u64, e: u64, f: u64")
+        = [ "sa_std_tls_client_config_set_server_name" ]
+     && roots blocklist231_src
+        = [ "sa_std_quic_buffer_len";
+            "sa_std_quic_capabilities_json";
+            "sa_std_quic_constants_json";
+            "sa_std_read";
+            "sa_std_tls_client_config_add_ca_file";
+            "sa_std_tls_client_config_add_ca_memory";
+            "sa_std_tls_client_config_free";
+            "sa_std_tls_client_config_new";
+            "sa_std_tls_client_config_set_insecure_no_verification";
+            "sa_std_tls_client_config_set_server_name"]);
+  check "blocklist231 synthetic_shadow_uncut"
+    (let text =
+       "
+SA_CORE_LINK uint64_t sa_std_quic_buffer_len(void) {
+"
+       ^ "  return (uint64_t)(0);
+}"
+     in
+     let len = String.length text in
+     let coarse_blk =
+       { Emit_c.bname = "sa_std_quic_buffer_len";
+         bnames = [ "sa_std_quic_buffer_len" ];
+         bdeps = []; bdroppable = false; broot = true;
+         bstart = 1; bstop = len; bkind = Emit_c.Bk_func;
+         bcoarse = true }
+     in
+     let analyze cut =
+       let fam =
+         { Emit_c.fs_decl =
+             { Emit_c.fam_name = "extern_core";
+               fam_droppable_names = [];
+               fam_root_names =
+                 [ "sa_std_quic_buffer_len" ];
+               fam_unnamed_root = false;
+               fam_refs =
+                 [ ( "sa_std_quic_buffer_len",
+                     [ "SA_CORE_LINK";
+                       "sa_std_quic_buffer_len" ] ) ];
+               fam_unnamed_refs = [] };
+           fs_start = 1; fs_stop = len;
+           fs_pieces =
+             [ { Emit_c.fp_start = 1; fp_stop = len;
+                 fp_core_stop = len } ];
+           fs_ws_prefix = 1; fs_cut = cut; fs_piece_names = [] }
+       in
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         text [ coarse_blk ] [ fam ]
+     in
+     let shadow = analyze false in
+     let cut = analyze true in
+     shadow.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && shadow.Emit_c.bla_family.Emit_c.fr_uncovered = 0
+     && shadow.Emit_c.bla_fam_verdict_from_family = 0
+     && shadow.Emit_c.bla_ref_covered = 1
+     && shadow.Emit_c.bla_ref_from_family = 0
+     && shadow.Emit_c.bla_ref_fallback = 0
+     && shadow.Emit_c.bla_span_piece_covered = 1
+     && shadow.Emit_c.bla_span_piece_from_source = 1
+     && shadow.Emit_c.bla_span_from_family = 0
+     && shadow.Emit_c.bla_fine_anchored = 1
+     && shadow.Emit_c.bla_fine_derived = 0
+     && cut.Emit_c.bla_family.Emit_c.fr_aligned = 1
+     && cut.Emit_c.bla_fam_verdict_from_family = 1
+     && cut.Emit_c.bla_ref_from_family = 1
+     && cut.Emit_c.bla_ref_fallback = 0
+     && cut.Emit_c.bla_span_piece_covered = 0
+     && cut.Emit_c.bla_span_from_family = 1
+     && cut.Emit_c.bla_fine_anchored = 1
+     && cut.Emit_c.bla_fine_derived = 0);
+  check "blocklist231 verdict_registration_only"
+    (let m = shrink76_load blocklist231_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let (shrunk, _, _, _) =
+       Emit_c.shrink_c_blocklist_map_fine_families
+         ~extra_roots:[] ~piece_groups text blocks families
+     in
+     let dr =
+       Emit_c.blocklist_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     shrunk = Emit_c.emit_c_opt ~shrink:true ~constpool:false m
+     && dr.Emit_c.dr_text_only = 0
+     && dr.Emit_c.dr_list_only = 0
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_name_mismatch\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"fam_uncovered_list\":[]"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_group_missing\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"ref_fallback\":0"
+     && Util.contains dr.Emit_c.dr_json
+          "\"span_piece_covered\":0");
+  check "blocklist231 accounting_identities"
+    (let m = shrink76_load blocklist231_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     let a =
+       Emit_c.blocklist_analyze_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     List.length a.Emit_c.bla_fine_entries
+     - a.Emit_c.bla_ref_covered
+     = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && List.length a.Emit_c.bla_fine_entries
+        - a.Emit_c.bla_span_covered
+        = a.Emit_c.bla_family.Emit_c.fr_uncovered
+     && a.Emit_c.bla_fine_anchored
+        + a.Emit_c.bla_fine_derived
+        = List.length a.Emit_c.bla_fine_entries
+     && a.Emit_c.bla_span_from_family
+        + a.Emit_c.bla_span_piece_from_source
+        = a.Emit_c.bla_span_from_source
+     && a.Emit_c.bla_ref_from_family
+        + a.Emit_c.bla_ref_fallback
+        = a.Emit_c.bla_ref_covered);
+  check "blocklist231 escapes_independent"
+    (let m = shrink76_load blocklist231_src in
+     let (text, blocks, families, piece_groups) =
+       Emit_c.emit_c_full_blocks_pieces m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "0";
+     let by_escape =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST" "";
+     let by_default =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let cp =
+       Emit_c.constpool_dual_families ~extra_roots:[]
+         ~piece_groups text blocks families
+     in
+     by_default = by_escape
+     && cp.Emit_c.cpd_byte_eq
+     && cp.Emit_c.cpd_stats.Emit_c.cp_coarse = 0
+     && cp.Emit_c.cpd_stats.Emit_c.cp_gap = 0);
+  check "blocklist231 report_fields_byte_eq"
+    (let m = shrink76_load blocklist231_src in
+     let path =
+       Filename.concat (Filename.get_temp_dir_name ())
+         "blocklist231_report_pin.jsonl"
+     in
+     (try Sys.remove path with _ -> ());
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" path;
+     let with_report =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     Unix.putenv "SA_EMIT_C_BLOCKLIST_REPORT" "";
+     let without =
+       Emit_c.emit_c_opt ~shrink:true ~constpool:true m
+     in
+     let reported =
+       let ic = open_in path in
+       let line = input_line ic in
+       close_in ic;
+       Util.contains line "\"fam_aligned\":842"
+       && Util.contains line "\"fam_uncovered\":0"
+       && Util.contains line "\"ref_from_family\":842"
+       && Util.contains line "\"span_piece_covered\":0"
+       && Util.contains line "\"fam_name_mismatch\":0"
+       && Util.contains line "\"ref_fallback\":0"
+     in
+     with_report = without && reported);
   (* stream130 (103535): streaming read-in over a
      separate-units chunk directory, cap not raised.
      Foreign colon-less @export declarations reference
