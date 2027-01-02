@@ -1879,7 +1879,14 @@ pub fn ec_helpers_au() -> String {
 extern char **environ;
 static SA_UNUSED int32_t sa_cx_prov_neg(void) {
   int e = errno;
-  return -(e ? e : 5);
+  sa_cx2_errno = e ? e : 5;
+  return -sa_cx2_errno;
+}
+static SA_UNUSED int32_t sa_cx_prov_fail(void) {
+  int e = errno;
+  sa_cx2_errno = e ? e : 5;
+  errno = sa_cx2_errno;
+  return 1;
 }
 static SA_UNUSED char *sa_cx_prov_path(const void *p, uint64_t len) {
   char *r;
@@ -2073,10 +2080,10 @@ static SA_UNUSED int32_t sa_cx_prov_open_options(const void *p,
     uint64_t plen, uint64_t flags, uint64_t cmode, uint64_t custom,
     void *out) {
   char *path; int fl; int fd;
-  if (!out) { errno = 22; return 1; }
+  if (!out) { errno = 22; return sa_cx_prov_fail(); }
   *(uint64_t *)out = 0;
   path = sa_cx_prov_path(p, plen);
-  if (!path) return 1;
+  if (!path) return sa_cx_prov_fail();
   fl = (flags & 1) && (flags & 18) ? 02
        : (flags & 18) ? 01 : 0;
   if (flags & 4) fl |= 0100;
@@ -2086,32 +2093,33 @@ static SA_UNUSED int32_t sa_cx_prov_open_options(const void *p,
    04000 | 010000 | 0200 | 040000 | 0100000 |
    0200000 | 0400000 | 01000000 | 020000000);
   fd = open(path, fl, (int)cmode);
+  if (fd < 0) { int e = errno; free(path);
+    errno = e; return sa_cx_prov_fail(); }
   free(path);
-  if (fd < 0) return 1;
   *(uint64_t *)out = (uint64_t)fd + 1000000;
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_prov_file_seek(uint64_t file,
     uint64_t whence, uint64_t off, void *out) {
   long r = lseek((int)file, (long)off, (int)whence);
-  if (r < 0) return 1;
+  if (r < 0) return sa_cx_prov_fail();
   if (out) *(uint64_t *)out = (uint64_t)r;
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_prov_file_sync(uint64_t file) {
-  return fsync((int)file) == 0 ? 0 : 1;
+  return fsync((int)file) == 0 ? 0 : sa_cx_prov_fail();
 }
 static SA_UNUSED int32_t sa_cx_prov_file_truncate(uint64_t file,
     uint64_t size) {
-  return ftruncate((int)file, (long)size) == 0 ? 0 : 1;
+  return ftruncate((int)file, (long)size) == 0 ? 0 : sa_cx_prov_fail();
 }
 static SA_UNUSED int32_t sa_cx_prov_fd_dup_raw(uint64_t fd,
     void *out) {
   int d;
-  if (!out) { errno = 22; return 1; }
+  if (!out) { errno = 22; return sa_cx_prov_fail(); }
   *(uint64_t *)out = 0;
   d = dup((int)fd);
-  if (d < 0) return 1;
+  if (d < 0) return sa_cx_prov_fail();
   *(uint64_t *)out = (uint64_t)d + 1000000;
   return 0;
 }
@@ -2175,7 +2183,7 @@ static SA_UNUSED int32_t sa_cx_prov_term_raw_leave(uint64_t sess) {
 static SA_UNUSED int32_t sa_cx_prov_epoll_create(uint64_t flags,
     void *out) {
   long r;
-  if (!out) { errno = 22; return 1; }
+  if (!out) { errno = 22; return sa_cx_prov_fail(); }
   *(uint64_t *)out = 0;
 #if defined(__linux__) && defined(__x86_64__)
   r = syscall(291, (int)flags & 02000000);
@@ -2184,7 +2192,7 @@ static SA_UNUSED int32_t sa_cx_prov_epoll_create(uint64_t flags,
 #else
   r = -1; errno = 38;
 #endif
-  if (r < 0) return 1;
+  if (r < 0) return sa_cx_prov_fail();
   *(uint64_t *)out = (uint64_t)r + 1000000;
   return 0;
 }
@@ -2240,20 +2248,20 @@ static SA_UNUSED int32_t sa_cx_prov_epoll_wait(uint64_t ep,
 }
 static SA_UNUSED int32_t sa_cx_prov_epoll_close(uint64_t ep) {
   int epfd = (int)((int64_t)ep - 1000000);
-  return close(epfd) == 0 ? 0 : 1;
+  return close(epfd) == 0 ? 0 : sa_cx_prov_fail();
 }
 static SA_UNUSED int32_t sa_cx_prov_shutdown(uint64_t h,
     uint64_t how) {
   int fd = (int)((int64_t)h - 1000000);
-  return shutdown(fd, (int)how) == 0 ? 0 : 1;
+  return shutdown(fd, (int)how) == 0 ? 0 : sa_cx_prov_fail();
 }
 static SA_UNUSED int32_t sa_cx_prov_set_nonblocking(uint64_t h,
     uint64_t enabled) {
   int fd = (int)((int64_t)h - 1000000);
   int fl = fcntl(fd, 3, 0L);
-  if (fl < 0) return 1;
+  if (fl < 0) return sa_cx_prov_fail();
   fl = enabled ? fl | 04000 : fl & ~04000;
-  return fcntl(fd, 4, (long)fl) == 0 ? 0 : 1;
+  return fcntl(fd, 4, (long)fl) == 0 ? 0 : sa_cx_prov_fail();
 }
 
 #endif
