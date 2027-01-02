@@ -78,8 +78,7 @@ fn strip(root: i32, x: f64) {
 }
 fn init() -> i32 {
     let root: i32 = pc_app_root();
-    pc_scene_envAtlas(26, 1.0);
-    pc_set(root, 44, 2.6);
+    pc_scene_envAtlas(26, 2.6);
     let room: i32 = pc_new_Entity();
     pc_load_model(room, 25);
     ROOM = room;
