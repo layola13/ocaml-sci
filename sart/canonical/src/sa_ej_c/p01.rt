@@ -845,6 +845,166 @@ pub fn ej_select_runtime(m: &syntax::Module) -> String {
     out
 }
 
+// port10 (sunny-sart-js) const-str: byte @consts emitted
+// as sa_mem.set([n,n,...], off) per const (connect: 3072
+// sets, 63,288 bytes, ~370KB of init_consts). Emit the
+// bytes as latin1 string literals instead, merging consts
+// whose offsets are within 16 bytes (gap zero-filled;
+// memory starts zeroed and vtable/repeat inits are
+// emitted after, so a gap write cannot clobber them).
+// Overlapping byte consts fall back to the per-const
+// form. SA_JS_CONST_STR=0 restores the numeric-array
+// emission byte-for-byte.
+pub fn ej_const_str() -> bool {
+    match std::env::var("SA_JS_CONST_STR") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
+pub fn ej_consts_init(ctx: &EjCtx, m: &syntax::Module)
+    -> String
+{
+    if !ej_const_str() {
+        let mut out = String::new();
+        let mut i: usize = 0;
+        while i < m.consts.len() {
+            out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            i += 1;
+        }
+        return out;
+    }
+    // (offset, const index) of byte consts.
+    let mut items: Vec<(i64, usize)> = Vec::new();
+    let mut i: usize = 0;
+    while i < m.consts.len() {
+        let c = &m.consts[i];
+        match c.ckind {
+            syntax::ConstKind::VTable => {}
+            syntax::ConstKind::Repeat => {}
+            _ => {
+                if !c.cbytes.is_empty() {
+                    let off = match ej_lookup(
+                        &ctx.const_off, &c.cname)
+                    {
+                        Some(o) => o,
+                        None => 0,
+                    };
+                    items.push((off, i));
+                }
+            }
+        }
+        i += 1;
+    }
+    if items.is_empty() {
+        let mut out = String::new();
+        i = 0;
+        while i < m.consts.len() {
+            out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            i += 1;
+        }
+        return out;
+    }
+    items.sort_by(|x, y| x.0.cmp(&y.0));
+    // Overlapping byte regions: keep original order/form.
+    let mut ok = true;
+    i = 0;
+    while i + 1 < items.len() {
+        let end = items[i].0
+            + m.consts[items[i].1].cbytes.len() as i64;
+        if items[i + 1].0 < end {
+            ok = false;
+        }
+        i += 1;
+    }
+    if !ok {
+        let mut out = String::new();
+        i = 0;
+        while i < m.consts.len() {
+            out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            i += 1;
+        }
+        return out;
+    }
+    let mut out = String::from(
+        "function sa_ic(s,o){for(let i=0;i<s.length;i++)\
+         sa_mem[o+i]=s.charCodeAt(i)}\n");
+    // Merge groups with gap <= 16.
+    i = 0;
+    while i < items.len() {
+        let start = items[i].0;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut end = start;
+        while i < items.len() {
+            let off = items[i].0;
+            if off - end > 16 && !buf.is_empty() {
+                break;
+            }
+            let mut k = end;
+            while k < off {
+                buf.push(0);
+                k += 1;
+            }
+            let bytes = m.consts[items[i].1].cbytes.as_bytes();
+            let mut j: usize = 0;
+            while j < bytes.len() {
+                buf.push(bytes[j]);
+                j += 1;
+            }
+            end = off + bytes.len() as i64;
+            i += 1;
+        }
+        out.push_str("sa_ic(\"");
+        let mut j: usize = 0;
+        while j < buf.len() {
+            let x = buf[j];
+            if x == 34 {
+                out.push_str("\\\"");
+            } else if x == 92 {
+                out.push_str("\\\\");
+            } else if x == 0 {
+                if j + 1 < buf.len()
+                    && buf[j + 1] >= 48 && buf[j + 1] <= 57
+                {
+                    out.push_str("\\x00");
+                } else {
+                    out.push_str("\\0");
+                }
+            } else if x == 10 {
+                out.push_str("\\n");
+            } else if x == 13 {
+                out.push_str("\\r");
+            } else if x == 9 {
+                out.push_str("\\t");
+            } else if x >= 32 && x < 127 {
+                out.push(x as char);
+            } else {
+                let hex = b"0123456789abcdef";
+                out.push_str("\\x");
+                out.push(hex[(x / 16) as usize] as char);
+                out.push(hex[(x % 16) as usize] as char);
+            }
+            j += 1;
+        }
+        out.push_str(&format!("\", {});\n", start));
+    }
+    // Vtable/repeat inits after the byte writes.
+    i = 0;
+    while i < m.consts.len() {
+        match m.consts[i].ckind {
+            syntax::ConstKind::VTable => {
+                out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            }
+            syntax::ConstKind::Repeat => {
+                out.push_str(&ej_const_init(ctx, &m.consts[i]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
 pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     -> Result<String, String> {
     // Layout: consts from 1024, 8-aligned; heap after +64 slack.
@@ -3824,11 +3984,7 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
          }\n");
     // Const init + argv + main.
     out.push_str("function sa_init_consts() {\n");
-    i = 0;
-    while i < m.consts.len() {
-        out.push_str(&ej_const_init(&ctx, &m.consts[i]));
-        i += 1;
-    }
+    out.push_str(&ej_consts_init(&ctx, m));
     out.push_str(sa_base::__INTERN_2402);
     out.push_str("sa_init_consts();\nsa_init_argv();\n");
     let mut has_main = false;
