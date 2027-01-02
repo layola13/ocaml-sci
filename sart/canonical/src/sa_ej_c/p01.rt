@@ -4505,9 +4505,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         relabeled
     };
-    if ej_g_offset_spec_enabled() {
-        Ok(ej_g_offset_spec(&semied))
+    let gspeced = if ej_g_offset_spec_enabled() {
+        ej_g_offset_spec(&semied)
     } else {
-        Ok(semied)
+        semied
+    };
+    if ej_const_arg_spec_enabled() {
+        Ok(ej_const_arg_spec(&gspeced))
+    } else {
+        Ok(gspeced)
     }
 }
