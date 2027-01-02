@@ -106,7 +106,7 @@ reject_case("deref", "fn main() -> i32 { let p = 1; return *p; }", "DerefUnsuppo
 reject_case("ref-pattern", "fn main() -> i32 { let ref r = 1; return 0; }", "RefUnsupported")
 reject_case("bare-self", "fn main() -> i32 { return self; }", "SelfUnsupported")
 # fam6 generic rejects
-reject_case("generic-fn", "fn id<T>(x: T) -> T { return x; }", "GenericUnsupported")
+# batch3: generic scalar fn now monomorphised (see below)
 reject_case("generic-call-silent", "fn id(x: i64) -> i64 { return x; } fn main() -> i32 { return id<i64>(42); }", "GenericUnsupported")
 reject_case("turbofish", "fn id(x: i64) -> i64 { return x; } fn main() -> i32 { return id::<i64>(42); }", "TurbofishUnsupported")
 reject_case("generic-struct", "struct S<T> { x: i64 } fn main() -> i32 { return 0; }", "StructGenericUnsupported")
@@ -138,6 +138,43 @@ run_case("cross-struct-match-sc", "struct P { x: i64, y: i64 } fn main() -> i32 
 run_case("cross-loop-match-break-value", "fn main() -> i32 { let y = loop { match 1 { 1 => break 42, _ => break 0, } }; return y; }", 42)
 run_case("cross-enum-struct-field", "enum C { R, G = 40 } struct P { c: C, y: i64 } fn main() -> i32 { let p = P { c: C::G, y: 2 }; return p.c + p.y; }", 42)
 run_case("cross-while-match-cond", "fn main() -> i32 { let mut i = 0; while match i { 3 => false, _ => true } { i += 1; } return i + 39; }", 42)
+
+# batch3 fam1 surface: pub/type/use/allow/top const
+run_case("b3-surface", "pub type Word = i64; pub const K: Word = 5; pub struct P { pub x: Word, pub y: i64 } use crate::P; #[allow(dead_code)] pub fn main() -> i32 { let p = P { x: 30, y: 7 }; return p.x + p.y + K; }", 42)
+reject_case("b3-use-unknown", "use std::collections::HashMap; fn main() -> i32 { return 0; }", "UseUnsupported")
+reject_case("b3-derive", "#[derive(Debug)] struct P { x: i64 } fn main() -> i32 { return 0; }", "AttributeUnsupported")
+reject_case("b3-alias-generic", "type V = Vec<i64>; fn main() -> i32 { return 0; }", "TypeAliasUnsupported")
+# batch3 fam2 char/byte/numeric literals
+run_case("b3-char-byte", r"fn main() -> i32 { let a = 'A'; let b = b'\n'; let c = '\x41'; return a - c + b + 32; }", 42)
+run_case("b3-numeric-lit", "fn main() -> i32 { let a = 0x10; let b = 0b1010; let c = 1_000u64; let d = 5i32; return a + b + d + 11 + (c - 1000); }", 42)
+reject_case("b3-lifetime", "fn f(x: &'a i64) -> i64 { return 1; } fn main() -> i32 { return 0; }", "CharOrLifetimeUnsupported")
+# batch3 fam3 tuple
+run_case("b3-tuple", "fn main() -> i32 { let mut t = (30, 5); t.0 += 2; let (a, mut b) = t; b += 5; return a + b; }", 42)
+run_case("b3-tuple-copy-annot", "fn main() -> i32 { let t: (i64, i64) = (20, 22); let u = t; return u.0 + u.1; }", 42)
+reject_case("b3-tuple-immut", "fn main() -> i32 { let t = (1, 2); t.0 = 3; return t.0; }", "ImmutableAssign")
+reject_case("b3-tuple-oob", "fn main() -> i32 { let t = (1, 2); return t.2; }", "TupleIndexOutOfBounds")
+reject_case("b3-tuple-param", "fn f(t: (i64, i64)) -> i64 { return t.0; } fn main() -> i32 { return 0; }", "TupleParamUnsupported")
+# batch3 fam4 array + for-in
+run_case("b3-array", "fn main() -> i32 { let mut a = [10, 20, 5]; let mut i = 2; a[i] += 7; a[0] += 0; return a[0] + a[1] + a[i] + a.len() - 3; }", 42)
+run_case("b3-array-for", "fn main() -> i32 { let a = [1, 2, 3, 4]; let mut s = 0; for x in a { if x == 3 { continue; } s += x; } for y in [10, 20] { s += y; } return s + 5; }", 42)
+run_case("b3-array-destructure", "fn main() -> i32 { let a: [i64; 3] = [10, 12, 20]; let [x, y, z] = a; return x + y + z; }", 42)
+reject_case("b3-array-immut", "fn main() -> i32 { let a = [1, 2]; a[0] = 3; return a[0]; }", "ImmutableAssign")
+reject_case("b3-array-oob-const", "fn main() -> i32 { let a = [1, 2]; return a[5]; }", "ArrayIndexOutOfBounds")
+reject_case("b3-array-repeat", "fn main() -> i32 { let a = [0; 4]; return a[0]; }", "ArrayRepeatUnsupported")
+run_case("b3-array-oob-var-trap", "fn main() -> i32 { let a = [1, 2]; let mut i = 5; return a[i]; }", 228)
+# batch3 fam5 impl methods
+run_case("b3-impl", "struct P { x: i64, y: i64 } impl P { fn sum(&self) -> i64 { return self.x + self.y; } fn bump(mut self, d: i64) -> i64 { self.x += d; return self.x; } fn make(v: i64) -> i64 { return v * 2; } } fn main() -> i32 { let p = P { x: 10, y: 5 }; return p.sum() + p.bump(2) + P::make(7) + 1; }", 42)
+reject_case("b3-impl-refmut", "struct P { x: i64 } impl P { fn f(&mut self) -> i64 { self.x += 1; return self.x; } } fn main() -> i32 { return 0; }", "BorrowUnsupported")
+reject_case("b3-impl-ref-write", "struct P { x: i64 } impl P { fn f(&self) -> i64 { self.x = 1; return self.x; } } fn main() -> i32 { return 0; }", "SelfMutateUnsupported")
+reject_case("b3-method-unknown", "struct P { x: i64 } fn main() -> i32 { let p = P { x: 1 }; return p.nope(); }", "MethodUnsupported")
+# batch3 fam6 generic monomorphisation
+run_case("b3-generic", "fn id<T>(x: T) -> T { return x; } fn add<T>(a: T, b: T) -> T { return a + b; } fn main() -> i32 { return id(10) + id::<i64>(12) + add(9, 11); }", 42)
+run_case("b3-generic-unused-body-checked", "fn id<T>(x: T) -> T { return x + 1; } fn main() -> i32 { return 42; }", 42)
+reject_case("b3-generic-bound", "fn f<T: Clone>(x: T) -> T { return x; } fn main() -> i32 { return 0; }", "GenericBoundUnsupported")
+reject_case("b3-generic-turbofish-arity", "fn id<T>(x: T) -> T { return x; } fn main() -> i32 { return id::<i64, i64>(1); }", "GenericArity")
+# batch3 cross
+run_case("b3-cross", "pub struct P { x: i64 } impl P { fn get(&self) -> i64 { return self.x; } } fn pick<T>(a: T, b: T) -> T { return a; } fn main() -> i32 { let p = P { x: 20 }; let t = (p.get(), 22); let a = [t.0, t.1]; let mut s = 0; for v in a { s += v; } return pick(s, 0); }", 42)
+
 
 print(f"cases {count}  SA_BIN={'set' if SA else 'unset (expand-only)'}")
 print("FAILS:", fails if fails else "none")

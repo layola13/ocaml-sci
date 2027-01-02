@@ -50,11 +50,34 @@ break / continue、已定义函数调用（含递归）、整数/bool 字面量�
 for+match break、loop+match break 值、while match 条件等）在合并
 探针内。
 
+
+批3 六族（2027-01-02，逐族小探针真 SA 验）：
+
+1. 表面：pub/pub(crate)（fn/struct/字段/enum/const/type）、
+   type 别名（标量/enum/struct 目标与别名链）、use 本文件已定义
+   名（未知 use 响亮拒）、#[allow/inline/cold/must_use]、
+   顶层 const。derive/cfg 属性仍拒。
+2. 字面量：char/byte 字面量作码点（转义/\x/\u{..}）、
+   0x/0b/0o 与整数后缀（5i64/1_000u64）。生命周期仍拒。
+3. tuple 扁平：let/标注/拷贝/解构/t.0 读与写（不可变拒）；
+   参数/返回/嵌套响亮拒。
+4. 定长 array 扁平：字面量/拷贝/标注/解构、a[const] 与
+   a[变量] 读（if 链 select，越界除零陷阱 panic 不静默默认）、
+   a[idx] 写/复合写、a.len()、for x in arr / [..]。
+   [v; n] 重复形、嵌套数组拒。
+5. impl 方法：关联函数 P::f(..)、&self 读拷贝、mut self/
+   self 本地字段拷贝写；&mut self、&self 写字段、trait impl、
+   泛型 impl 响亮拒。struct 返回仍拒。
+6. 泛型单态化（标量）：fn id<T>(x: T) -> T 一份 i64 字实例
+   （标量类型同字表示，实例表示等价）、turbofish 校验后擦除、
+   未调用也发实例查本体；bound/const 泛型/泛型 struct/enum 拒。
+
+跨族组合（impl+tuple+array+for+generic）在合并探针内。
+
 ## 响亮拒绝
 
 其余一切响亮命名拒绝（带行号，exit 2），不静默丢弃/近似。
-登记见 REJECTS.md。借用/所有权、Drop、异常、cap、defcache、
-泛型单态化 sa3 本身不吃，由本转写器后续批次吃或在此响亮拒。
+登记见 REJECTS.md。借用/所有权、Drop、异常、cap、defcache sa3 本身不吃，由本转写器后续批次吃或在此响亮拒。
 
 ## 复跑
 
@@ -68,8 +91,7 @@ python3 tools/rt2sa3/rt2sa3.py in.rt > out.sa3
 未验。
 
 2027-01-02 小猫复跑记录：批1 sa3 probe 50/50、rt2sa3 probe
-15/15；批2 合并探针 73/73（真 SA check/run），各族探针真 SA
-回归（短路/struct/enum/match/loop-for/cast 全绿，借用 78/83、
-泛型 77/79，余例为已吃族的旧期望）。SA 口径为本地 OCaml
+15/15；批2 合并探针 73/73、批3 合并探针 100/100（真 SA check/run，
+含批1/2 回归）。SA 口径为本地 OCaml
 sa-baseline-ffd5d860（非 BEAR sart sa-cold，全链等价未宣称，
 真实语料 bob/sq 未跑，验收语料与比法待与 BEAR 定）。

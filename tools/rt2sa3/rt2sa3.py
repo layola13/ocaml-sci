@@ -79,6 +79,19 @@ Batch2 fam4 (match, no payload):
   Guard / range / payload / destructure / tuple / slice / ref /
   @ patterns are loud named rejects (MatchGuardUnsupported etc).
 
+batch3 (2027-01-02): surface (pub/pub(crate), type alias to
+scalar/enum/struct, use of a name defined in this file,
+#[allow/inline/cold/must_use], top-level const); char/byte
+literals as codepoints, hex/binary/octal and suffixed integer
+literals; tuple flatten (let/destructure/copy/t.0 read+write,
+param/return loud); fixed array flatten (literal/copy/index
+read+write const+variable with div-by-zero OOB trap, .len(),
+destructure, for x in arr/[..]); impl methods (associated fn,
+&self read-copy, mut self/value self local field copies;
+&mut self and &self field write loud); generic scalar fn
+monomorphisation (one i64-word instance, turbofish validated
+then erased, bounds/const generics loud).
+
 Everything else is a LOUD named reject (Rt2Sa3Error, with line),
 never silently dropped or approximated. See REJECTS.md registry:
 borrow/ownership, Drop, exceptions, cap, defcache, monomorphisation
@@ -94,9 +107,10 @@ class Rt2Sa3Error(Exception):
 
 TYPES = {"i32": "i32", "i64": "i64", "u32": "i64", "u64": "i64",
          "usize": "i64", "isize": "i64", "bool": "i64",
-         "u8": "i64", "u16": "i64", "i8": "i64", "i16": "i64"}
+         "u8": "i64", "u16": "i64", "i8": "i64", "i16": "i64",
+         "char": "i64"}
 # fam8 cast targets. Values are all carried in i64 words (TYPES).
-CAST_IDENTITY = {"i64", "usize", "u64", "isize"}
+CAST_IDENTITY = {"i64", "usize", "u64", "isize", "char"}
 CAST_MASK = {"u8": 255, "u16": 65535, "u32": 4294967295}
 CAST_SIGN = {"i8": (255, 128), "i16": (65535, 32768),
              "i32": (4294967295, 2147483648)}
@@ -139,14 +153,66 @@ def lex(src):
             if j < 0: raise Rt2Sa3Error("UnterminatedComment", line)
             line += src.count("\n", i, j); i = j + 2; continue
         if c == '"': raise Rt2Sa3Error("StringLiteralUnsupported", line)
-        if c == "'": raise Rt2Sa3Error("CharOrLifetimeUnsupported", line)
-        if c == "#": raise Rt2Sa3Error("AttributeUnsupported", line)
+        if c == "b" and src[i+1:i+2] == '"':
+            raise Rt2Sa3Error("StringLiteralUnsupported", line, "byte string")
+        if c == "'" or (c == "b" and src[i+1:i+2] == "'"):
+            # char 'a' / byte b'a' literal -> codepoint INT (batch3).
+            # A lifetime ('a in a type) does not match the closing
+            # quote shape and stays a loud reject.
+            is_byte = c == "b"
+            j = i + (2 if is_byte else 1)
+            if j >= len(src):
+                raise Rt2Sa3Error("CharOrLifetimeUnsupported", line)
+            if src[j] == "\\":
+                esc = src[j+1:j+2]
+                simple = {"n": 10, "t": 9, "r": 13, "0": 0,
+                          "\\": 92, "'": 39, '"': 34}
+                if esc in simple:
+                    val, j = simple[esc], j + 2
+                elif esc == "x":
+                    m = re.match(r"[0-9A-Fa-f]{1,2}", src[j+2:])
+                    if not m:
+                        raise Rt2Sa3Error("BadCharLiteral", line)
+                    val, j = int(m.group(0), 16), j + 2 + m.end()
+                elif esc == "u" and src[j+2:j+3] == "{":
+                    m = re.match(r"([0-9A-Fa-f_]+)\}", src[j+3:])
+                    if not m or is_byte:
+                        raise Rt2Sa3Error("BadCharLiteral", line)
+                    val = int(m.group(1).replace("_", ""), 16)
+                    j = j + 3 + m.end()
+                else:
+                    raise Rt2Sa3Error("BadCharLiteral", line, esc)
+            elif src[j] == "'":
+                raise Rt2Sa3Error("CharOrLifetimeUnsupported", line)
+            else:
+                val, j = ord(src[j]), j + 1
+            if src[j:j+1] != "'":
+                raise Rt2Sa3Error("CharOrLifetimeUnsupported", line)
+            if is_byte and val > 127:
+                raise Rt2Sa3Error("ByteLiteralNonAscii", line, str(val))
+            toks.append(("INT", str(val), line))
+            i = j + 1; continue
         m = re.match(r"\d+\.\d+", src[i:])
         if m: raise Rt2Sa3Error("FloatUnsupported", line, m.group(0))
+        m = re.match(r"0[xX]([0-9A-Fa-f_]+)|0[bB]([01_]+)|0[oO]([0-7_]+)",
+                     src[i:])
+        if m:
+            digits = next(g for g in m.groups() if g is not None)
+            base = 16 if m.group(1) else 2 if m.group(2) else 8
+            val = int(digits.replace("_", ""), base)
+            i += m.end()
+            suf = re.match(r"(i8|i16|i32|i64|isize|u8|u16|u32|u64|usize)",
+                           src[i:])
+            if suf: i += suf.end()
+            toks.append(("INT", str(val), line)); continue
         m = re.match(r"\d[\d_]*", src[i:])
         if m:
+            i += m.end()
+            suf = re.match(r"(i8|i16|i32|i64|isize|u8|u16|u32|u64|usize)",
+                           src[i:])
+            if suf: i += suf.end()
             toks.append(("INT", m.group(0).replace("_", ""), line))
-            i += m.end(); continue
+            continue
         m = re.match(r"[A-Za-z_][A-Za-z0-9_]*", src[i:])
         if m:
             toks.append(("ID", m.group(0), line)); i += m.end(); continue
@@ -158,7 +224,7 @@ def lex(src):
                    "|=", "^=", "&&", "||", "<<", ">>", "<=", ">=",
                    "==", "!=", "::", ".."):
             toks.append((two, two, line)); i += 2; continue
-        if c in "(){}[];,.:=<>+-*/%&^|!?@":
+        if c in "(){}[];,.:=<>+-*/%&^|!?@#":
             toks.append((c, c, line)); i += 1; continue
         raise Rt2Sa3Error("BadChar", line, repr(c))
     toks.append(("EOF", "", line))
@@ -193,6 +259,16 @@ class Parser:
         self.loops = []        # alias view: ctx loop-kind entries
         self.expired_for = set()
         self.binding_kinds = []  # [{name: plain|for_immut|for_mut}]
+        # batch3 state
+        self.aliases = {}      # type alias -> target type name
+        self.tuples = {}       # agg base -> arity
+        self.arrays = {}       # agg base -> length
+        self.agg_mut = {}      # agg base -> bool
+        self.methods = {}      # (struct, name) -> dict(mangled, arity, self_kind)
+        self.generic_fns = {}  # name -> dict(params, index, arity)
+        self.type_params = set()
+        self.self_info = None  # (struct, self_kind, {field: param})
+        self.mono_done = set()
 
     def peek(self, k=0):
         return self.toks[min(self.i + k, len(self.toks) - 1)]
@@ -253,6 +329,98 @@ class Parser:
         self.env_stack[-1][name] = sname
         self.env_stack[-1][emitted] = sname
         return emitted
+
+    # ---------- batch3 aggregates: tuple / fixed array flatten
+    # to scalar component lets base_0..base_{n-1}; the binding name
+    # maps (scopes) to a fresh base, components are real sa3 lets.
+    def declare_agg(self, name, line, kind, n, mut):
+        if name in KEYWORDS:
+            raise Rt2Sa3Error("BindingNameReserved", line, name)
+        base = self.fresh().replace("__rt_t", "__rt_u")
+        if self.scopes:
+            self.scopes[-1][name] = base
+        if self.binding_kinds:
+            self.binding_kinds[-1][name] = "plain"
+        self.env_stack[-1][name] = None
+        (self.tuples if kind == "tuple" else self.arrays)[base] = n
+        self.agg_mut[base] = mut
+        return base
+
+    def lookup_agg(self, name):
+        emitted = self.lookup_local(name)
+        if emitted is None:
+            return None, None, None
+        if emitted in self.tuples:
+            return emitted, "tuple", self.tuples[emitted]
+        if emitted in self.arrays:
+            return emitted, "array", self.arrays[emitted]
+        return None, None, None
+
+    def agg_elems(self, pre, kind, line):
+        """Parse a tuple/array literal at the cursor (let/assign/
+        destructure position only); return element expr texts."""
+        open_k, close_k = ("(", ")") if kind == "tuple" else ("[", "]")
+        self.expect(open_k)
+        elems = []
+        if self.peek()[0] != close_k:
+            while True:
+                if kind == "array" and self.peek()[0] == "[":
+                    raise Rt2Sa3Error("ArrayNestedUnsupported", line)
+                e = self.expr(pre)
+                if self.ty_of(e) is not None:
+                    raise Rt2Sa3Error("AggElemStructUnsupported", line, e)
+                base, ak, _ = self.lookup_agg(e.strip().strip("()"))
+                if ak is not None:
+                    raise Rt2Sa3Error("AggElemAggUnsupported", line, e)
+                elems.append(e)
+                if kind == "array" and self.peek()[0] == ";":
+                    raise Rt2Sa3Error("ArrayRepeatUnsupported", line,
+                                      "[v; n] repeat form")
+                if not self.accept(","): break
+                if self.peek()[0] == close_k: break
+        self.expect(close_k)
+        if kind == "tuple" and len(elems) < 2:
+            raise Rt2Sa3Error("TupleArityUnsupported", line,
+                              "tuple needs >= 2 elements")
+        if kind == "array" and not elems:
+            raise Rt2Sa3Error("ArrayEmptyUnsupported", line)
+        return elems
+
+    def agg_bind_lines(self, pad, kw, base, pre, elems):
+        lines = [pad + l for l in pre]
+        for i, e in enumerate(elems):
+            lines.append(f"{pad}{kw} {base}_{i} = ({e}) + 0")
+        return lines
+
+    def agg_store_lines(self, pad, base, pre, elems, line):
+        if not self.agg_mut.get(base, False):
+            raise Rt2Sa3Error("ImmutableAssign", line,
+                              "aggregate binding is immutable")
+        lines = [pad + l for l in pre]
+        for i, e in enumerate(elems):
+            lines.append(f"{pad}{base}_{i} = ({e}) + 0")
+        return lines
+
+    def array_select(self, pre, base, n, idx_text, line):
+        """Variable-index read: if-chain select + div-by-zero trap
+        on out-of-bounds (rt panics; never a silent default)."""
+        idx = idx_text
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", idx):
+            idx = self.fresh()
+            pre.append(f"let {idx} = {idx_text}")
+        res, ok = self.fresh(), self.fresh_flag()
+        pre.append(f"let mut {res} = 0")
+        pre.append(f"let mut {ok} = 0")
+        for i in range(n):
+            pre.append(f"if {idx} == {i} {{")
+            pre.append(f" {res} = {base}_{i} + 0")
+            pre.append(f" {ok} = 1")
+            pre.append("}")
+        trap = self.fresh()
+        pre.append(f"if {ok} == 0 {{")
+        pre.append(f" let {trap} = 1 / 0")
+        pre.append("}")
+        return f"({res} + 0)"
 
     def struct_field_stores(self, pad, pre, emitted, sname, given):
         # p = P { .. } on an existing binding: field-wise stores.
@@ -737,6 +905,10 @@ class Parser:
         if t[0] != "ID":
             raise Rt2Sa3Error("CastUnsupported", t[2], repr(t[1]))
         name = t[1]
+        if name in self.type_params:
+            return f"({lhs})"
+        while name in self.aliases:
+            name = self.aliases[name]
         if name in CAST_FLOAT:
             raise Rt2Sa3Error("CastFloatUnsupported", t[2], name)
         if self.peek()[0] in ("::", "<"):
@@ -771,15 +943,59 @@ class Parser:
         return self.atom(pre)
 
     def atom(self, pre):
-        """Primary plus postfix field reads. sa3 takes a field read
-        only as a whole RHS, so each read hoists into a temp let."""
+        """Primary plus postfix: struct field read (hoisted temp,
+        sa3 takes field read only as whole RHS), tuple index,
+        array index (const direct, variable if-chain select),
+        array .len(), impl method call."""
         text = self.primary(pre)
         seen_field = False
-        while self.peek()[0] == ".":
+        while True:
+            if self.peek()[0] == "[":
+                br = self.next()
+                core = text.strip().strip("()")
+                base, kind, n = self.lookup_agg(core) \
+                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", core) \
+                    else (None, None, None)
+                # lookup_agg keys on source name; core may be base
+                if base is None and core in self.arrays:
+                    base, kind, n = core, "array", self.arrays[core]
+                if kind != "array":
+                    raise Rt2Sa3Error("IndexUnsupported", br[2],
+                                      "index only on a fixed array var")
+                idx_pre = []
+                idx = self.expr(idx_pre)
+                self.expect("]")
+                pre += idx_pre
+                if re.fullmatch(r"\d+", idx.strip()):
+                    i = int(idx.strip())
+                    if i >= n:
+                        raise Rt2Sa3Error("ArrayIndexOutOfBounds",
+                                          br[2], f"{i} >= {n}")
+                    text = f"({base}_{i} + 0)"
+                else:
+                    text = self.array_select(pre, base, n, idx, br[2])
+                seen_field = True
+                continue
+            if self.peek()[0] != ".":
+                break
             dot = self.next()
             if self.peek()[0] == "INT":
-                raise Rt2Sa3Error("StructTupleIndexUnsupported",
-                                  dot[2], self.peek()[1])
+                it = self.next()
+                core = text.strip().strip("()")
+                base, kind, n = (core, "tuple", self.tuples[core]) \
+                    if core in self.tuples else (None, None, None)
+                if kind != "tuple":
+                    # source-name form: scopes map name -> base, but
+                    # primary already returned the emitted base
+                    raise Rt2Sa3Error("TupleIndexUnsupported", dot[2],
+                                      core)
+                i = int(it[1])
+                if i >= n:
+                    raise Rt2Sa3Error("TupleIndexOutOfBounds", dot[2],
+                                      f"{i} >= {n}")
+                text = f"({base}_{i} + 0)"
+                seen_field = True
+                continue
             f = self.expect("ID")
             if self.peek()[0] == "::" and self.peek(1)[0] == "<":
                 raise Rt2Sa3Error("TurbofishUnsupported", f[2],
@@ -788,10 +1004,27 @@ class Parser:
                     self.generic_call_ahead(self.i):
                 raise Rt2Sa3Error("GenericUnsupported", f[2],
                                   f[1] + "<...>")
+            core = text.strip().strip("()")
             if self.peek()[0] == "(":
-                raise Rt2Sa3Error("MethodUnsupported", f[2], f[1])
+                # method call: array .len() or impl method
+                if f[1] == "len" and core in self.arrays:
+                    self.next(); self.expect(")")
+                    text = str(self.arrays[core])
+                    seen_field = True
+                    continue
+                text = self.method_call(pre, core, f)
+                seen_field = True
+                continue
             if seen_field:
                 raise Rt2Sa3Error("StructFieldChainUnsupported", f[2], f[1])
+            if core == "__rt_self" and self.self_info is not None:
+                sname, _kind, fields = self.self_info
+                if f[1] not in fields:
+                    raise Rt2Sa3Error("StructUnknownField", f[2],
+                                      f"{sname}.{f[1]}")
+                text = f"({fields[f[1]]} + 0)"
+                seen_field = True
+                continue
             m = re.fullmatch(r"\(+([A-Za-z_][A-Za-z0-9_]*)\)+", text.strip())
             recv = m.group(1) if m else text
             ty = self.ty_of(recv)
@@ -806,7 +1039,149 @@ class Parser:
             tmp = self.fresh()
             pre.append(f"let {tmp} = {recv}.{f[1]}")
             text, seen_field = tmp, True
+        if text.strip().strip("()") == "__rt_self":
+            raise Rt2Sa3Error("SelfValueUnsupported", self.peek()[2],
+                              "bare self value; use self.field")
         return text
+
+    def method_call(self, pre, recv_core, f):
+        """recv.method(args) for an impl method on a struct var.
+        Self fields pass by value (read copy; &mut self rejected
+        at the impl, so no write-back is owed)."""
+        ty = self.ty_of(recv_core)
+        if ty is None or (ty, f[1]) not in self.methods:
+            raise Rt2Sa3Error("MethodUnsupported", f[2], f[1])
+        info = self.methods[(ty, f[1])]
+        if info["self_kind"] is None:
+            raise Rt2Sa3Error("MethodUnsupported", f[2],
+                              f[1] + " is an associated fn; call "
+                              f"{ty}::{f[1]}(...)")
+        self.expect("(")
+        args = []
+        if self.peek()[0] != ")":
+            while True:
+                args.append(self.expr(pre))
+                if not self.accept(","): break
+        self.expect(")")
+        if len(args) != info["arity"]:
+            raise Rt2Sa3Error("CallArity", f[2],
+                              f"{ty}::{f[1]} wants {info['arity']}")
+        hoisted = []
+        for field, _ in self.structs[ty]:
+            tmp = self.fresh()
+            pre.append(f"let {tmp} = {recv_core}.{field}")
+            hoisted.append(tmp)
+        for a in args:
+            if self.ty_of(a) is not None:
+                raise Rt2Sa3Error("StructArgUnsupported", f[2], f[1])
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", a) \
+                    and a not in self.variant_of:
+                hoisted.append(a)
+            else:
+                at = self.fresh()
+                pre.append(f"let {at} = {a}")
+                hoisted.append(at)
+        tmp = self.fresh()
+        pre.append(f"let {tmp} = call @{info['mangled']}"
+                   f"({', '.join(hoisted)})")
+        return tmp
+
+    def generic_call(self, pre, name_tok, turbofish):
+        """Call a generic scalar fn: one monomorphised instance
+        (all scalar types share the i64 word, so instantiations
+        are representation-identical; the instance body is parsed
+        and emitted once at program end). Turbofish type args are
+        validated as scalar/alias/type-param, then erased."""
+        name = name_tok[1]
+        info = self.generic_fns[name]
+        if turbofish:
+            self.expect("::")
+            self.expect("<")
+            n = 0
+            while True:
+                k, _ = self.ty()
+                if k not in ("scalar", "enum"):
+                    raise Rt2Sa3Error("GenericArgUnsupported",
+                                      name_tok[2], k)
+                n += 1
+                if not self.accept(","): break
+            self.expect(">")
+            if n != len(info["params"]):
+                raise Rt2Sa3Error("GenericArity", name_tok[2],
+                                  f"{name} wants "
+                                  f"{len(info['params'])} type args")
+        self.expect("(")
+        args = []
+        if self.peek()[0] != ")":
+            while True:
+                args.append(self.expr(pre))
+                if not self.accept(","): break
+        self.expect(")")
+        if len(args) != info["arity"]:
+            raise Rt2Sa3Error("CallArity", name_tok[2],
+                              f"{name} wants {info['arity']}")
+        hoisted = []
+        for a in args:
+            if self.ty_of(a) is not None:
+                raise Rt2Sa3Error("StructArgUnsupported",
+                                  name_tok[2], name)
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", a) \
+                    and a not in self.variant_of:
+                hoisted.append(a)
+            else:
+                at = self.fresh()
+                pre.append(f"let {at} = {a}")
+                hoisted.append(at)
+        tmp = self.fresh()
+        pre.append(f"let {tmp} = call @{info['mangled']}"
+                   f"({', '.join(hoisted)})")
+        return tmp
+
+    def assoc_call(self, pre, name_tok):
+        """Struct::assoc(args) / Struct::method(recv, args)."""
+        sname = name_tok[1]
+        self.expect("::")
+        m = self.expect("ID")
+        if (sname, m[1]) not in self.methods:
+            raise Rt2Sa3Error("MethodUnsupported", m[2],
+                              f"{sname}::{m[1]}")
+        info = self.methods[(sname, m[1])]
+        self.expect("(")
+        args = []
+        if self.peek()[0] != ")":
+            while True:
+                args.append(self.expr(pre))
+                if not self.accept(","): break
+        self.expect(")")
+        hoisted = []
+        if info["self_kind"] is not None:
+            if not args:
+                raise Rt2Sa3Error("CallArity", m[2], m[1])
+            recv, args = args[0].strip().strip("()"), args[1:]
+            if self.ty_of(recv) != sname:
+                raise Rt2Sa3Error("MethodReceiverUnsupported", m[2],
+                                  recv)
+            for field, _ in self.structs[sname]:
+                tmp = self.fresh()
+                pre.append(f"let {tmp} = {recv}.{field}")
+                hoisted.append(tmp)
+        if len(args) != info["arity"]:
+            raise Rt2Sa3Error("CallArity", m[2],
+                              f"{sname}::{m[1]} wants {info['arity']}")
+        for a in args:
+            if self.ty_of(a) is not None:
+                raise Rt2Sa3Error("StructArgUnsupported", m[2], m[1])
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\d+", a) \
+                    and a not in self.variant_of:
+                hoisted.append(a)
+            else:
+                at = self.fresh()
+                pre.append(f"let {at} = {a}")
+                hoisted.append(at)
+        tmp = self.fresh()
+        pre.append(f"let {tmp} = call @{info['mangled']}"
+                   f"({', '.join(hoisted)})")
+        return tmp
 
     def primary(self, pre):
         t = self.next()
@@ -848,6 +1223,8 @@ class Parser:
                 return f"({tmp} + 0)"
             if name in ("true", "false"):
                 return "1" if name == "true" else "0"
+            if name == "self" and self.self_info is not None:
+                return "__rt_self"
             if name in ("self", "Self"):
                 # unbindable in rt (let/param self rejected too); a bare
                 # self must not pass through as a plain variable.
@@ -877,8 +1254,13 @@ class Parser:
                 raise Rt2Sa3Error("MacroUnsupported", t[2], name + "!")
             if self.peek()[0] == "::":
                 if self.peek(1)[0] == "<":
+                    if name in self.generic_fns:
+                        return self.generic_call(pre, t, turbofish=True)
                     raise Rt2Sa3Error("TurbofishUnsupported", t[2],
                                       name + "::<...>")
+                if name in self.structs and self.peek(1)[0] == "ID" \
+                        and self.peek(2)[0] == "(":
+                    return self.assoc_call(pre, t)
                 if name not in self.enums:
                     if self.peek(1)[0] == "ID" and \
                             self.peek(2)[0] == "(":
@@ -916,6 +1298,9 @@ class Parser:
                 self.temp_ty[tmp] = name
                 self.temp_given[tmp] = given
                 return tmp
+            if self.peek()[0] == "(" and name in self.generic_fns \
+                    and self.lookup_local(name) is None:
+                return self.generic_call(pre, t, turbofish=False)
             if self.peek()[0] == "(":
                 if self.lookup_local(name) is not None:
                     raise Rt2Sa3Error("CallShadowedByBinding", t[2], name)
@@ -992,8 +1377,87 @@ class Parser:
         self.scopes.pop()
         return lines
 
+    def agg_literal_ahead(self):
+        """At '(' or '[': is this a tuple/array literal (top-level
+        comma / closing) rather than a parenthesised expr / index?"""
+        open_k = self.peek()[0]
+        close_k = ")" if open_k == "(" else "]"
+        depth, j = 0, self.i
+        while j < len(self.toks):
+            k = self.toks[j][0]
+            if k in ("(", "["):
+                depth += 1
+            elif k in (")", "]"):
+                depth -= 1
+                if depth == 0:
+                    return open_k == "["
+            elif k == "," and depth == 1:
+                return True
+            elif k in (";", "EOF") and depth == 0:
+                return False
+            j += 1
+        return False
+
+    def let_destructure(self, indent, outer_mut):
+        """let (a, mut b) = (e1, e2) / = t ; let [a, b] = [..] / = arr.
+        Elements are scalar copies; _ discards (still evaluated)."""
+        pad = " " * indent
+        open_tok = self.next()
+        kind = "tuple" if open_tok[0] == "(" else "array"
+        close_k = ")" if kind == "tuple" else "]"
+        pats = []
+        while self.peek()[0] != close_k:
+            pmut = outer_mut or bool(self.accept("ID", "mut"))
+            if self.peek()[0] in ("(", "["):
+                raise Rt2Sa3Error("DestructureNestedUnsupported",
+                                  self.peek()[2])
+            pt = self.expect("ID")
+            if pt[1] in ("self", "Self", "ref"):
+                raise Rt2Sa3Error("SelfUnsupported", pt[2], pt[1])
+            pats.append((pt, pmut))
+            if not self.accept(","): break
+            if self.peek()[0] == close_k: break
+        self.expect(close_k)
+        if self.accept(":"):
+            annot = self.ty()
+            if annot != (kind, len(pats)):
+                raise Rt2Sa3Error("AggTypeMismatch", open_tok[2],
+                                  str(annot))
+        self.expect("=")
+        pre = []
+        if self.peek()[0] in ("(", "[") and self.agg_literal_ahead():
+            elems = self.agg_elems(pre, kind, open_tok[2])
+        elif self.peek()[0] == "ID" and self.peek(1)[0] == ";" and \
+                self.lookup_agg(self.peek()[1])[1] is not None:
+            src = self.next()
+            sbase, skind, n = self.lookup_agg(src[1])
+            if skind != kind:
+                raise Rt2Sa3Error("AggTypeMismatch", src[2], src[1])
+            elems = [f"{sbase}_{i}" for i in range(n)]
+        else:
+            raise Rt2Sa3Error("DestructureUnsupported", self.peek()[2],
+                              "rhs must be a tuple/array literal or "
+                              "aggregate variable")
+        self.expect(";")
+        if len(elems) != len(pats):
+            raise Rt2Sa3Error("DestructureArity", open_tok[2],
+                              f"{len(pats)} patterns vs "
+                              f"{len(elems)} elements")
+        lines = [pad + l for l in pre]
+        for (pt, pmut), e in zip(pats, elems):
+            if pt[1] == "_":
+                lines.append(f"{pad}let {self.fresh()} = ({e}) + 0")
+                continue
+            self.env_stack[-1][pt[1]] = None
+            emitted = self.declare(pt[1], pt[2])
+            kw = "let mut" if pmut else "let"
+            lines.append(f"{pad}{kw} {emitted} = ({e}) + 0")
+        return lines
+
     def stmt(self, indent, tail_ok=False):
         pad = " " * indent
+        if self.peek()[0] == "#":
+            self.skip_attrs_pub()
         t = self.peek()
         if t[0] == "ID" and t[1] in REJECT_KW:
             raise Rt2Sa3Error(REJECT_KW[t[1]], t[2], t[1])
@@ -1011,6 +1475,8 @@ class Parser:
                 raise Rt2Sa3Error("BorrowUnsupported", bt[2], bt[0])
             if bt[0] == "ID" and bt[1] == "ref":
                 raise Rt2Sa3Error("RefUnsupported", bt[2], "ref")
+            if bt[0] in ("(", "["):
+                return self.let_destructure(indent, mut)
             name = self.expect("ID")
             if name[1] == "mut":
                 raise Rt2Sa3Error("BadLet", name[2])
@@ -1019,6 +1485,34 @@ class Parser:
             annot = self.ty() if self.accept(":") else None
             self.expect("=")
             kw = "let mut" if mut else "let"
+            if self.peek()[0] in ("(", "[") and \
+                    self.agg_literal_ahead():
+                kind = "tuple" if self.peek()[0] == "(" else "array"
+                pre = []
+                elems = self.agg_elems(pre, kind, name[2])
+                self.expect(";")
+                if annot is not None and annot != (kind, len(elems)):
+                    raise Rt2Sa3Error("AggTypeMismatch", name[2],
+                                      f"{name[1]}: {annot} vs "
+                                      f"{kind} {len(elems)}")
+                base = self.declare_agg(name[1], name[2], kind,
+                                        len(elems), mut)
+                return self.agg_bind_lines(pad, kw, base, pre, elems)
+            if self.peek()[0] == "ID" and \
+                    self.peek(1)[0] == ";" and \
+                    self.lookup_agg(self.peek()[1])[1] is not None:
+                src = self.next()
+                self.expect(";")
+                sbase, kind, n = self.lookup_agg(src[1])
+                if annot is not None and annot != (kind, n):
+                    raise Rt2Sa3Error("AggTypeMismatch", name[2], name[1])
+                base = self.declare_agg(name[1], name[2], kind, n, mut)
+                return [f"{pad}{kw} {base}_{i} = {sbase}_{i} + 0"
+                        for i in range(n)]
+            if annot is not None and annot[0] in ("tuple", "array"):
+                raise Rt2Sa3Error("AggTypeMismatch", name[2],
+                                  f"{name[1]} annotated {annot[0]} "
+                                  "but initializer is not one")
             if self.at_kw("loop"):
                 if annot is not None and annot[0] == "struct":
                     raise Rt2Sa3Error("StructTypeMismatch", name[2],
@@ -1189,6 +1683,124 @@ class Parser:
         if self.at_kw("continue"):
             line = self.next()[2]; self.expect(";")
             return self.continue_lines(indent, line)
+        # batch3 component writes: t.0 op= e / a[idx] op= e /
+        # self.field op= e (impl value-self local copies)
+        if t[0] == "ID" and t[1] == "self" and self.self_info \
+                and self.peek(1)[0] == "." and self.peek(2)[0] == "ID" \
+                and self.peek(3)[0] in ("=",) + COMPOUND_ALL:
+            sname, skind, fields = self.self_info
+            if skind == "ref":
+                raise Rt2Sa3Error("SelfMutateUnsupported", t[2],
+                                  "&self method writes self field")
+            self.next(); self.next()
+            field = self.next()
+            op = self.next()[0]
+            if field[1] not in fields:
+                raise Rt2Sa3Error("StructUnknownField", field[2],
+                                  f"{sname}.{field[1]}")
+            pre = []
+            e = self.expr(pre)
+            self.expect(";")
+            target = fields[field[1]]
+            if op in COMPOUND_EXPAND:
+                return [pad + l for l in pre] + \
+                    [f"{pad}{target} = {target} "
+                     f"{COMPOUND_EXPAND[op]} ({e})"]
+            return [pad + l for l in pre] + [f"{pad}{target} {op} {e}"]
+        if t[0] == "ID" and self.peek(1)[0] == "." and \
+                self.peek(2)[0] == "INT" and \
+                self.peek(3)[0] in ("=",) + COMPOUND_ALL:
+            base, kind, n = self.lookup_agg(t[1])
+            if kind != "tuple":
+                raise Rt2Sa3Error("TupleIndexUnsupported", t[2], t[1])
+            self.next(); self.next()
+            it = self.next()
+            op = self.next()[0]
+            i = int(it[1])
+            if i >= n:
+                raise Rt2Sa3Error("TupleIndexOutOfBounds", it[2],
+                                  f"{i} >= {n}")
+            if not self.agg_mut.get(base, False):
+                raise Rt2Sa3Error("ImmutableAssign", t[2], t[1])
+            pre = []
+            e = self.expr(pre)
+            self.expect(";")
+            target = f"{base}_{i}"
+            if op in COMPOUND_EXPAND:
+                return [pad + l for l in pre] + \
+                    [f"{pad}{target} = {target} "
+                     f"{COMPOUND_EXPAND[op]} ({e})"]
+            return [pad + l for l in pre] + \
+                [f"{pad}{target} {op} ({e}) + 0" if op == "="
+                 else f"{pad}{target} {op} {e}"]
+        if t[0] == "ID" and self.peek(1)[0] == "[" and \
+                self.lookup_agg(t[1])[1] == "array":
+            # a[idx] op= e ; scan for the matching ] then op
+            depth, j = 0, self.i + 1
+            while j < len(self.toks):
+                if self.toks[j][0] == "[": depth += 1
+                elif self.toks[j][0] == "]":
+                    depth -= 1
+                    if depth == 0: break
+                j += 1
+            if self.toks[j + 1][0] in ("=",) + COMPOUND_ALL:
+                base, kind, n = self.lookup_agg(t[1])
+                if not self.agg_mut.get(base, False):
+                    raise Rt2Sa3Error("ImmutableAssign", t[2], t[1])
+                self.next(); self.next()  # name [
+                idx_pre = []
+                idx = self.expr(idx_pre)
+                self.expect("]")
+                op = self.next()[0]
+                pre = []
+                e = self.expr(pre)
+                self.expect(";")
+                lines = [pad + l for l in idx_pre]
+                if re.fullmatch(r"\d+", idx.strip()):
+                    i = int(idx.strip())
+                    if i >= n:
+                        raise Rt2Sa3Error("ArrayIndexOutOfBounds",
+                                          t[2], f"{i} >= {n}")
+                    lines += [pad + l for l in pre]
+                    target = f"{base}_{i}"
+                    if op in COMPOUND_EXPAND:
+                        lines.append(f"{pad}{target} = {target} "
+                                     f"{COMPOUND_EXPAND[op]} ({e})")
+                    elif op == "=":
+                        lines.append(f"{pad}{target} = ({e}) + 0")
+                    else:
+                        lines.append(f"{pad}{target} {op} {e}")
+                    return lines
+                idxv = idx
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", idxv):
+                    idxv = self.fresh()
+                    lines.append(f"{pad}let {idxv} = {idx}")
+                lines += [pad + l for l in pre]
+                val = e
+                if op != "=":
+                    cur = self.array_select(pre, base, n, idxv, t[2])
+                    # array_select appended to pre after lines built;
+                    # rebuild: its lines belong before the store
+                    lines = [pad + l for l in idx_pre]
+                    if idxv != idx:
+                        lines.append(f"{pad}let {idxv} = {idx}")
+                    lines += [pad + l for l in pre]
+                    bop = COMPOUND_EXPAND.get(op, op[:-1])
+                    val = f"({cur}) {bop} ({e})"
+                valv = self.fresh()
+                lines.append(f"{pad}let {valv} = {val}")
+                ok = self.fresh_flag()
+                lines.append(f"{pad}let mut {ok} = 0")
+                for i in range(n):
+                    lines.append(f"{pad}if {idxv} == {i} {{")
+                    lines.append(f"{pad} {base}_{i} = {valv} + 0")
+                    lines.append(f"{pad} {ok} = 1")
+                    lines.append(f"{pad}}}")
+                trap = self.fresh()
+                lines.append(f"{pad}if {ok} == 0 {{")
+                lines.append(f"{pad} let {trap} = 1 / 0")
+                lines.append(f"{pad}}}")
+                return lines
         # field write / compound field write. sa3 takes only
         # `p.x = <simple operand>`; a compound field write or an
         # expression RHS would pass through verbatim as invalid SA,
@@ -1254,6 +1866,32 @@ class Parser:
                 self.expect(";")
                 return lines + [f"{pad}{local or name} = ({result} + 0)"]
             pre = []
+            if op == "=" and self.lookup_agg(name)[1] is not None:
+                base, kind, n = self.lookup_agg(name)
+                if self.peek()[0] in ("(", "[") and \
+                        self.agg_literal_ahead():
+                    elems = self.agg_elems(pre, kind, name_tok[2])
+                    self.expect(";")
+                    if len(elems) != n:
+                        raise Rt2Sa3Error("AggTypeMismatch",
+                                          name_tok[2], name)
+                    return self.agg_store_lines(pad, base, pre,
+                                                elems, name_tok[2])
+                if self.peek()[0] == "ID" and \
+                        self.peek(1)[0] == ";" and \
+                        self.lookup_agg(self.peek()[1])[1] == kind:
+                    src = self.next()
+                    self.expect(";")
+                    sbase, _, sn = self.lookup_agg(src[1])
+                    if sn != n:
+                        raise Rt2Sa3Error("AggTypeMismatch",
+                                          name_tok[2], name)
+                    return self.agg_store_lines(
+                        pad, base, pre,
+                        [f"{sbase}_{i}" for i in range(n)],
+                        name_tok[2])
+                raise Rt2Sa3Error("AggTypeMismatch", name_tok[2],
+                                  f"{name} is {kind} {n}")
             if op == "=" and self.at_struct_literal():
                 sname, lit, given = self.parse_struct_literal(pre)
                 self.expect(";")
@@ -1398,6 +2036,58 @@ class Parser:
         if not self.accept("ID", "in"):
             raise Rt2Sa3Error("ForHeaderUnsupported", self.peek()[2],
                               "expected `in`")
+        # batch3: for x in arr / for x in [..] -- index loop over
+        # flattened components, per-iteration copy like ranges.
+        if (self.peek()[0] == "ID" and
+                self.lookup_agg(self.peek()[1])[1] == "array" and
+                self.peek(1)[0] == "{") or \
+                (self.peek()[0] == "[" and self.agg_literal_ahead()):
+            pre = []
+            if self.peek()[0] == "[":
+                elems = self.agg_elems(pre, "array", t[2])
+                base = self.fresh().replace("__rt_t", "__rt_u")
+                self.arrays[base] = len(elems)
+                self.agg_mut[base] = False
+                head = [pad + l for l in pre] + \
+                    [f"{pad}let {base}_{i} = ({e}) + 0"
+                     for i, e in enumerate(elems)]
+                n = len(elems)
+            else:
+                src = self.next()
+                base, _, n = self.lookup_agg(src[1])
+                head = []
+            counter = self.fresh()
+            val = self.fresh() if name != "_" else None
+            head.append(f"{pad}let mut {counter} = 0")
+
+            def inc(ind, counter=counter):
+                return [" " * ind + f"{counter} += 1"]
+
+            seed = {}
+            if name != "_":
+                seed[name] = (val, "for_mut" if mut else "for_immut")
+            self.ctx.append({"kind": "for", "inc": inc})
+            body = self.block(indent + 1, seed=seed)
+            self.ctx.pop()
+            if name != "_":
+                self.expired_for.add(name)
+            lines = head + [f"{pad}while {counter} < {n} {{"]
+            if name != "_":
+                kw = "let mut" if mut else "let"
+                sel_pre = []
+                sel = self.array_select(sel_pre, base, n, counter,
+                                        t[2])
+                lines += [pad + " " + l for l in sel_pre]
+                lines.append(f"{pad} {kw} {val} = {sel}")
+            lines += body
+            last = body[-1] if body else ""
+            if not (last.startswith(" " * (indent + 1)) and
+                    not last[indent + 1:indent + 2].isspace() and
+                    last.strip().split(" ")[0] in
+                    ("break", "continue", "return")):
+                lines += inc(indent + 1)
+            lines.append(f"{pad}}}")
+            return lines
         # classify the iterable before parsing: a top-level `..`
         # before the body brace is a range; `(a..b)` alone is too;
         # anything else (array/var/call/method chain) is an iterator
@@ -2083,8 +2773,51 @@ class Parser:
         return lines
 
     def ty(self):
-        """Return ('scalar', sa3 type) or ('struct', struct name)."""
+        """Return ('scalar', sa3 type), ('struct', name),
+        ('enum', name), ('tuple', arity) or ('array', length)."""
+        t = self.peek()
+        if t[0] == "(":
+            self.next()
+            n = 0
+            if self.peek()[0] != ")":
+                while True:
+                    k, _ = self.ty()
+                    if k not in ("scalar", "enum"):
+                        raise Rt2Sa3Error("TupleElemTypeUnsupported",
+                                          t[2], k)
+                    n += 1
+                    if not self.accept(","): break
+                    if self.peek()[0] == ")": break
+            self.expect(")")
+            if n < 2:
+                raise Rt2Sa3Error("TupleArityUnsupported", t[2])
+            return "tuple", n
+        if t[0] == "[":
+            self.next()
+            k, _ = self.ty()
+            if k not in ("scalar", "enum"):
+                raise Rt2Sa3Error("ArrayElemTypeUnsupported", t[2], k)
+            self.expect(";")
+            ln = self.expect("INT")
+            self.expect("]")
+            return "array", int(ln[1])
         t = self.next()
+        if t[0] == "ID" and t[1] in self.type_params:
+            return "scalar", "i64"
+        if t[0] == "ID" and t[1] in self.aliases and \
+                self.peek()[0] not in ("<", "::"):
+            # resolve alias chain to its target kind
+            target, seen = t[1], set()
+            while target in self.aliases and target not in seen:
+                seen.add(target)
+                target = self.aliases[target]
+            if target in TYPES:
+                return "scalar", TYPES[target]
+            if target in self.enums:
+                return "enum", target
+            if target in self.structs:
+                return "struct", target
+            raise Rt2Sa3Error("TypeAliasUnsupported", t[2], t[1])
         if t[0] in ("&", "&&"):
             raise Rt2Sa3Error("BorrowUnsupported", t[2], t[0])
         if t[0] == "ID" and t[1] in self.enums:
@@ -2184,6 +2917,11 @@ class Parser:
                     toks[i+1][0] == "ID" and toks[i+2][0] == "{":
                 name, fields, j, ok = toks[i+1][1], [], i + 3, True
                 while toks[j][0] != "}":
+                    if toks[j][0] == "ID" and toks[j][1] == "pub":
+                        j += 1
+                        if toks[j][0] == "(":
+                            while toks[j][0] != ")": j += 1
+                            j += 1
                     if toks[j][0] == "ID" and toks[j+1][0] == ":" and \
                             toks[j+2][0] == "ID":
                         fields.append((toks[j][1], toks[j+2][1]))
@@ -2196,24 +2934,129 @@ class Parser:
                 i = j
             i += 1
 
+    def prescan_aliases(self):
+        """type Name = Target; at top level (scalar/enum/struct
+        target or alias chain). Generic/container alias is not
+        registered; item() rejects it loudly."""
+        toks, depth, i = self.toks, 0, 0
+        while i < len(toks):
+            t = toks[i]
+            if t[0] == "{": depth += 1
+            elif t[0] == "}": depth -= 1
+            elif depth == 0 and t[0] == "ID" and t[1] == "type" and \
+                    toks[i+1][0] == "ID" and toks[i+2][0] == "=" and \
+                    toks[i+3][0] == "ID" and toks[i+4][0] == ";":
+                self.aliases[toks[i+1][1]] = toks[i+3][1]
+                i += 4
+            i += 1
+
+    def _arity_at(self, open_idx):
+        toks, depth, arity, j = self.toks, 0, 0, open_idx
+        while j < len(toks):
+            if toks[j][0] == "(": depth += 1
+            elif toks[j][0] == ")":
+                depth -= 1
+                if depth == 0: break
+            elif toks[j][0] == "," and depth == 1: arity += 1
+            j += 1
+        inner = toks[open_idx+1:j]
+        # trailing comma does not add a param
+        if inner and inner[-1][0] == ",":
+            arity -= 1
+        return (arity + 1 if inner else 0), j
+
+    def prescan_generics_impls(self):
+        """Register generic scalar fns and impl methods so calls
+        before their definitions resolve. Bodies are parsed at
+        item()/program-end, where rejects fire loudly."""
+        toks, depth, i = self.toks, 0, 0
+        while i < len(toks):
+            t = toks[i]
+            if t[0] == "{": depth += 1; i += 1; continue
+            if t[0] == "}": depth -= 1; i += 1; continue
+            if depth == 0 and t[0] == "ID" and t[1] == "fn" and \
+                    toks[i+1][0] == "ID" and toks[i+2][0] == "<":
+                name = toks[i+1][1]
+                params, j = [], i + 3
+                while toks[j][0] != ">":
+                    if toks[j][0] == "ID" and toks[j][1] == "const":
+                        raise Rt2Sa3Error("ConstGenericUnsupported",
+                                          toks[j][2], name)
+                    if toks[j][0] != "ID":
+                        raise Rt2Sa3Error("GenericUnsupported",
+                                          toks[j][2], name)
+                    params.append(toks[j][1]); j += 1
+                    if toks[j][0] == ":":
+                        raise Rt2Sa3Error("GenericBoundUnsupported",
+                                          toks[j][2],
+                                          f"{name}<{params[-1]}: ...>")
+                    if toks[j][0] == ",": j += 1
+                if toks[j+1][0] != "(":
+                    raise Rt2Sa3Error("GenericUnsupported",
+                                      toks[j][2], name)
+                arity, _ = self._arity_at(j + 1)
+                mangled = f"__rt_mono_{name}"
+                k = 1
+                while mangled in self.all_ids:
+                    k += 1; mangled = f"__rt_mono_{name}_{k}"
+                self.generic_fns[name] = {
+                    "params": params, "index": i, "arity": arity,
+                    "mangled": mangled}
+                i = j
+            elif depth == 0 and t[0] == "ID" and t[1] == "impl" and \
+                    toks[i+1][0] == "ID" and toks[i+2][0] == "{":
+                sname, j, d = toks[i+1][1], i + 3, 1
+                while j < len(toks) and d > 0:
+                    if toks[j][0] == "{": d += 1
+                    elif toks[j][0] == "}": d -= 1
+                    elif d == 1 and toks[j][0] == "ID" and \
+                            toks[j][1] == "fn" and \
+                            toks[j+1][0] == "ID" and \
+                            toks[j+2][0] == "(":
+                        mname = toks[j+1][1]
+                        arity, close = self._arity_at(j + 2)
+                        # self kind from first param tokens
+                        inner = toks[j+3:close]
+                        self_kind = None
+                        if inner:
+                            first = [x[1] for x in inner
+                                     if x[0] == "ID"][:3]
+                            if "self" in first:
+                                if inner[0][0] == "&":
+                                    self_kind = "refmut" if \
+                                        "mut" in first else "ref"
+                                else:
+                                    self_kind = "value"
+                                arity -= 1
+                        mangled = f"__rt_impl_{sname}_{mname}"
+                        k = 1
+                        while mangled in self.all_ids:
+                            k += 1
+                            mangled = f"__rt_impl_{sname}_{mname}_{k}"
+                        self.methods[(sname, mname)] = {
+                            "mangled": mangled, "arity": arity,
+                            "self_kind": self_kind}
+                        j = close
+                    j += 1
+                i = j - 1
+            i += 1
+
     def program(self):
         self.prescan_enums()
         self.prescan_structs()
-        # pass 1: collect fn signatures (arity) by scanning
-        toks = self.toks
+        self.prescan_aliases()
+        self.prescan_generics_impls()
+        # pass 1: collect free fn signatures (arity), top level
+        # only; impl methods / generic fns registered above.
+        toks, depth = self.toks, 0
         for i in range(len(toks) - 2):
-            if toks[i][0] == "ID" and toks[i][1] == "fn" and \
-               toks[i+1][0] == "ID" and toks[i+2][0] == "(":
-                depth, arity, j = 0, 0, i + 2
-                while j < len(toks):
-                    if toks[j][0] == "(": depth += 1
-                    elif toks[j][0] == ")":
-                        depth -= 1
-                        if depth == 0: break
-                    elif toks[j][0] == "," and depth == 1: arity += 1
-                    j += 1
-                inner = toks[i+3:j]
-                self.fns[toks[i+1][1]] = arity + 1 if inner else 0
+            if toks[i][0] == "{": depth += 1
+            elif toks[i][0] == "}": depth -= 1
+            elif depth == 0 and toks[i][0] == "ID" and \
+                    toks[i][1] == "fn" and toks[i+1][0] == "ID" and \
+                    toks[i+2][0] == "(":
+                arity, _ = self._arity_at(i + 2)
+                self.fns[toks[i+1][1]] = arity
         # hoist enum decls first: sa3 registers variants/types
         # sequentially, so every fn header/body must come after.
         # Values are emitted explicitly (auto-inc already computed).
@@ -2225,7 +3068,58 @@ class Parser:
             self.out.append("")
         while self.peek()[0] != "EOF":
             self.item()
+        # monomorphised generic instances, always emitted (even
+        # if uncalled) so body rejects are loud, not skipped.
+        for name, info in self.generic_fns.items():
+            if name in self.mono_done:
+                continue
+            self.mono_done.add(name)
+            saved = self.i
+            self.i = info["index"]
+            self.fn_item(name_override=info["mangled"],
+                         type_params=set(info["params"]),
+                         generic_params=info["params"])
+            self.i = saved
         return "\n".join(self.decl_out + self.out) + "\n"
+
+    def skip_attrs_pub(self):
+        """#[allow(..)]/#[inline]/#[cold]/#[must_use] and pub /
+        pub(crate) prefixes: visibility/lint surface, no semantics
+        in this single-file subset. cfg/derive stay loud."""
+        while True:
+            if self.peek()[0] == "#":
+                line = self.next()[2]
+                self.expect("[")
+                name = self.expect("ID")
+                if name[1] not in ("allow", "inline", "cold",
+                                   "must_use", "deprecated"):
+                    raise Rt2Sa3Error("AttributeUnsupported", line,
+                                      "#[" + name[1] + "]")
+                if self.peek()[0] == "(":
+                    depth = 0
+                    while True:
+                        k = self.next()[0]
+                        if k == "(": depth += 1
+                        elif k == ")":
+                            depth -= 1
+                            if depth == 0: break
+                        elif k == "EOF":
+                            raise Rt2Sa3Error("AttributeUnsupported",
+                                              line, "unterminated")
+                self.expect("]")
+                continue
+            if self.at_kw("pub"):
+                self.next()
+                if self.peek()[0] == "(":
+                    depth = 0
+                    while True:
+                        k = self.next()[0]
+                        if k == "(": depth += 1
+                        elif k == ")":
+                            depth -= 1
+                            if depth == 0: break
+                continue
+            return
 
     def struct_decl(self):
         self.next()  # struct
@@ -2247,6 +3141,7 @@ class Parser:
         self.expect("{")
         fields = []
         while self.peek()[0] != "}":
+            self.skip_attrs_pub()
             f = self.expect("ID")
             if f[1] in [x for x, _ in fields]:
                 raise Rt2Sa3Error("StructDuplicateField", f[2], f[1])
@@ -2259,9 +3154,12 @@ class Parser:
                                   repr(ft[1]))
             if self.peek()[0] == "<":
                 raise Rt2Sa3Error("GenericUnsupported", ft[2], ft[1])
-            if ft[1] in TYPES or ft[1] in self.enums:
+            target = ft[1]
+            while target in self.aliases:
+                target = self.aliases[target]
+            if target in TYPES or target in self.enums:
                 fields.append((f[1], "i64"))
-            elif ft[1] in self.structs:
+            elif target in self.structs:
                 # sa3 stores a nested struct as a ptr but field read
                 # is not released (StructFieldTypeNotReleased), so a
                 # nested field would be write-only: reject, not fake.
@@ -2279,48 +3177,60 @@ class Parser:
         inner = ", ".join(f"{f}: {ft}" for f, ft in fields)
         self.decl_out.append(f"struct {name[1]} {{ {inner} }}")
 
-    def item(self):
-        t = self.peek()
-        if t[0] == "ID" and t[1] in REJECT_KW:
-            if t[1] in ("struct", "enum", "impl", "trait") and \
-                    self.header_has_generic():
-                # struct S<T> / enum E<T> / impl<T> / trait Foo<T>:
-                # generic head, name it more specifically than the
-                # plain item reject (non-generic heads keep theirs)
-                raise Rt2Sa3Error(t[1].capitalize() + "GenericUnsupported",
-                                  t[2], t[1] + " <...>")
-            raise Rt2Sa3Error(REJECT_KW[t[1]], t[2], t[1])
-        if t[0] == "ID" and t[1] in ("struct", "enum") and \
-                self.header_has_generic():
-            raise Rt2Sa3Error(t[1].capitalize() + "GenericUnsupported",
-                              t[2], t[1] + " <...>")
-        if self.at_kw("enum"):
-            # already registered by prescan and hoisted in program()
-            _, _, self.i = self.parse_enum_at(self.i)
-            return
-        if self.at_kw("struct"):
-            self.struct_decl()
-            return
-        if not self.at_kw("fn"):
-            raise Rt2Sa3Error("ItemUnsupported", t[2], repr(t[1]))
-        self.next()
-        name = self.expect("ID")[1]
-        if self.peek()[0] == "<":
+    def fn_item(self, name_override=None, type_params=None,
+                generic_params=None, impl_struct=None):
+        """Parse one fn (free / generic instance / impl method)."""
+        self.skip_attrs_pub()
+        self.expect("ID")  # fn (caller checked; mono reparse too)
+        name_tok = self.expect("ID")
+        name = name_override or name_tok[1]
+        if generic_params is not None:
+            self.expect("<")
+            for gp in generic_params:
+                self.expect("ID")
+                if not self.accept(","): break
+            self.expect(">")
+        elif self.peek()[0] == "<":
             if self.const_generic_ahead():
                 raise Rt2Sa3Error("ConstGenericUnsupported",
                                   self.peek()[2], name + "<const ...>")
             raise Rt2Sa3Error("GenericUnsupported", self.peek()[2], name)
+        saved_tp = self.type_params
+        if type_params is not None:
+            self.type_params = type_params
         self.expect("(")
-        params = []
-        param_names = []
-        param_scope = {}
-        self.scopes.append(param_scope)
+        params, param_names = [], []
+        self.scopes.append({})
         self.binding_kinds.append({})
+        self_kind, self_fields, prologue = None, {}, []
         if self.peek()[0] != ")":
             while True:
-                # &self / &mut self / &pat and ref pat reach here before
-                # any `name:` shape; name them, don't die on Expected ID.
                 bt = self.peek()
+                # self forms (impl only)
+                if impl_struct is not None and (
+                        bt[0] == "&" or
+                        (bt[0] == "ID" and bt[1] in ("self", "mut"))):
+                    save = self.i
+                    is_ref = bool(self.accept("&"))
+                    is_mut = bool(self.accept("ID", "mut"))
+                    if self.at_kw("self"):
+                        self.next()
+                        if is_ref and is_mut:
+                            raise Rt2Sa3Error(
+                                "BorrowUnsupported", bt[2],
+                                "&mut self: write-back not modelled")
+                        self_kind = "ref" if is_ref else "value"
+                        for field, _ in self.structs[impl_struct]:
+                            pname = f"__rt_selfp_{field}"
+                            params.append(f"{pname}: i64")
+                            local = f"__rt_self_{field}"
+                            self_fields[field] = local
+                            prologue.append(
+                                f" let mut {local} = {pname} + 0")
+                        if not self.accept(","): break
+                        if self.peek()[0] == ")": break
+                        continue
+                    self.i = save
                 if bt[0] in ("&", "&&"):
                     raise Rt2Sa3Error("BorrowUnsupported", bt[2], bt[0])
                 if bt[0] == "ID" and bt[1] == "ref":
@@ -2340,6 +3250,10 @@ class Parser:
                 if kind == "struct":
                     raise Rt2Sa3Error("StructParamUnsupported", p[2],
                                       f"{p[1]}: {pty}")
+                if kind in ("tuple", "array"):
+                    raise Rt2Sa3Error(
+                        kind.capitalize() + "ParamUnsupported", p[2],
+                        f"{p[1]}: {kind} {pty}")
                 param_names.append(p[1])
                 params.append(f"{self.declare(p[1], p[2])}: {pty}")
                 if not self.accept(","): break
@@ -2349,10 +3263,18 @@ class Parser:
             raise Rt2Sa3Error("WhereUnsupported", self.peek()[2], name)
         ret = "i64"
         if self.accept("->"):
-            kind, ret = self.ty()
-            if kind == "struct":
-                raise Rt2Sa3Error("StructReturnUnsupported",
-                                  self.peek()[2], ret)
+            if self.peek()[0] == "(" and self.peek(1)[0] == ")":
+                self.next(); self.next()
+                ret = "i64"
+            else:
+                kind, ret = self.ty()
+                if kind == "struct":
+                    raise Rt2Sa3Error("StructReturnUnsupported",
+                                      self.peek()[2], ret)
+                if kind in ("tuple", "array"):
+                    raise Rt2Sa3Error(
+                        kind.capitalize() + "ReturnUnsupported",
+                        self.peek()[2], f"{kind} {ret}")
         if self.at_kw("where"):
             raise Rt2Sa3Error("WhereUnsupported", self.peek()[2], name)
         if name == "main":
@@ -2363,12 +3285,141 @@ class Parser:
         self.ctx = []
         self.loops = []
         self.expired_for = set()
-        body = self.block(1, "fn", tail_ok=True)
+        saved_self = self.self_info
+        self.self_info = (impl_struct, self_kind, self_fields) \
+            if impl_struct is not None else None
+        try:
+            body = self.block(1, "fn", tail_ok=True)
+        finally:
+            self.self_info = saved_self
+            self.type_params = saved_tp
         self.scopes.pop()
         self.binding_kinds.pop()
         self.out.append(f"@{name}({', '.join(params)}) -> {ret}:")
-        self.out += body
+        self.out += prologue + body
         self.out.append("")
+
+    def item(self):
+        self.skip_attrs_pub()
+        t = self.peek()
+        if t[0] == "ID" and t[1] in REJECT_KW and \
+                t[1] not in ("impl", "type", "use", "pub"):
+            if t[1] in ("struct", "enum", "trait") and \
+                    self.header_has_generic():
+                raise Rt2Sa3Error(t[1].capitalize() + "GenericUnsupported",
+                                  t[2], t[1] + " <...>")
+            raise Rt2Sa3Error(REJECT_KW[t[1]], t[2], t[1])
+        if t[0] == "ID" and t[1] in ("struct", "enum") and \
+                self.header_has_generic():
+            raise Rt2Sa3Error(t[1].capitalize() + "GenericUnsupported",
+                              t[2], t[1] + " <...>")
+        if self.at_kw("enum"):
+            _, _, self.i = self.parse_enum_at(self.i)
+            return
+        if self.at_kw("struct"):
+            self.struct_decl()
+            return
+        if self.at_kw("type"):
+            self.next()
+            name = self.expect("ID")
+            if self.peek()[0] == "<":
+                raise Rt2Sa3Error("TypeAliasGenericUnsupported",
+                                  self.peek()[2], name[1])
+            self.expect("=")
+            if self.peek()[0] != "ID" or self.peek(1)[0] != ";":
+                raise Rt2Sa3Error("TypeAliasUnsupported",
+                                  self.peek()[2], name[1])
+            target = self.next()
+            self.expect(";")
+            resolved = target[1]
+            while resolved in self.aliases:
+                resolved = self.aliases[resolved]
+            if resolved not in TYPES and resolved not in self.enums \
+                    and resolved not in self.structs:
+                raise Rt2Sa3Error("TypeAliasUnsupported", target[2],
+                                  target[1])
+            self.aliases[name[1]] = target[1]
+            return
+        if self.at_kw("use"):
+            self.next()
+            segs = [self.expect("ID")[1]]
+            while self.accept("::"):
+                if self.peek()[0] == "*":
+                    raise Rt2Sa3Error("UseUnsupported", self.peek()[2],
+                                      "glob use")
+                if self.peek()[0] == "{":
+                    raise Rt2Sa3Error("UseUnsupported", self.peek()[2],
+                                      "grouped use")
+                segs.append(self.expect("ID")[1])
+            alias = None
+            if self.accept("ID", "as"):
+                alias = self.expect("ID")[1]
+            self.expect(";")
+            last = segs[-1]
+            if last in self.structs or last in self.enums or \
+                    last in self.aliases or last in TYPES:
+                if alias:
+                    self.aliases[alias] = last
+                return
+            if last in self.fns or last in self.generic_fns:
+                if alias:
+                    raise Rt2Sa3Error("UseUnsupported", t[2],
+                                      "fn rename use")
+                return
+            raise Rt2Sa3Error("UseUnsupported", t[2],
+                              "::".join(segs) +
+                              " (not defined in this file)")
+        if self.at_kw("impl"):
+            self.next()
+            if self.peek()[0] == "<":
+                raise Rt2Sa3Error("ImplGenericUnsupported",
+                                  self.peek()[2], "impl<...>")
+            sname = self.expect("ID")
+            if self.at_kw("for"):
+                raise Rt2Sa3Error("ImplTraitUnsupported", sname[2],
+                                  "impl Trait for ...")
+            if sname[1] not in self.structs:
+                raise Rt2Sa3Error("ImplUnsupported", sname[2],
+                                  sname[1] + " is not a known struct")
+            self.expect("{")
+            while self.peek()[0] != "}":
+                self.skip_attrs_pub()
+                if not self.at_kw("fn"):
+                    raise Rt2Sa3Error("ImplUnsupported",
+                                      self.peek()[2],
+                                      repr(self.peek()[1]))
+                # mangled name from prescan registry
+                mname = self.peek(1)[1]
+                info = self.methods.get((sname[1], mname))
+                self.fn_item(
+                    name_override=info["mangled"] if info else None,
+                    impl_struct=sname[1])
+            self.expect("}")
+            return
+        if self.at_kw("const"):
+            # top-level const: same lowering as stmt const, hoisted
+            # into decl_out (before fns; after struct decls).
+            save_out = self.out
+            lines = self.stmt(0)
+            self.decl_out += lines
+            return
+        if self.at_kw("fn"):
+            if self.peek(1)[0] == "ID" and self.peek(2)[0] == "<":
+                # generic fn: skip here, mono instance at end
+                depth = 0
+                while True:
+                    k = self.next()[0]
+                    if k == "{": depth += 1
+                    elif k == "}":
+                        depth -= 1
+                        if depth == 0: break
+                    elif k == "EOF":
+                        raise Rt2Sa3Error("UnterminatedBlock",
+                                          self.peek()[2])
+                return
+            self.fn_item()
+            return
+        raise Rt2Sa3Error("ItemUnsupported", t[2], repr(t[1]))
 
 def transpile(src):
     return Parser(lex(src)).program()

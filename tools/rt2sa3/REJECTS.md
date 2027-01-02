@@ -13,7 +13,7 @@
 | 异常 panic/Result/? | 拒 | MacroUnsupported / TryUnsupported |
 | cap 计费 | 未建模 | — |
 | defcache | 未建模 | — |
-| 泛型单态化 | 拒（批2 fam6 收紧，未实现） | GenericUnsupported / TurbofishUnsupported / ConstGenericUnsupported / StructGenericUnsupported / EnumGenericUnsupported |
+| 泛型单态化 | 标量 fn 已吃（批3）；bound/const/泛型类型拒 | GenericBoundUnsupported / ConstGenericUnsupported / StructGenericUnsupported / EnumGenericUnsupported |
 
 ## 批2 已吃（原 v1 拒，现支持）
 
@@ -27,14 +27,27 @@
 - cast as（整数/bool，fam8；浮点/指针/引用 cast 仍拒）、
   复合赋值全形、if 表达式
 
+
+## 批3 已吃（原拒，现支持）
+
+- 表面：pub/pub(crate)、type 别名（标量/enum/struct）、
+  use 本文件已定义名、#[allow/inline/cold/must_use/deprecated]、
+  顶层 const（derive/cfg/未知 use 仍拒）
+- char/byte 字面量码点、0x/0b/0o/后缀整数（生命周期仍拒）
+- tuple 扁平 let/拷贝/解构/t.N 读+写（参数/返回/嵌套仍拒）
+- 定长 array 扁平 let/拷贝/解构/索引读写/.len()/for-in
+  （[v; n]、嵌套、参数/返回仍拒；变量越界除零陷阱）
+- impl 方法：关联函数、&self 读拷贝、mut self 本地写
+  （&mut self、&self 写、trait/泛型 impl 仍拒）
+- 泛型标量 fn 单态化 + turbofish（bound/const 泛型仍拒）
+
 ## 残余拒绝面
 
-impl/trait/method、unsafe、pub/use/mod、async、dyn、static、
-type 别名、闭包 ClosureUnsupported、宏 MacroUnsupported、
+trait、unsafe、mod、async、dyn、static、
+闭包 ClosureUnsupported、宏 MacroUnsupported、
 路径 PathUnsupported（enum 限定变体除外）、方法调用、
-下标 IndexUnsupported、数组 ArrayUnsupported、元组
-TupleUnsupported、字符串/字符字面量
-StringLiteralUnsupported/CharOrLifetimeUnsupported、浮点
+非数组下标 IndexUnsupported、字符串字面量
+StringLiteralUnsupported、生命周期 CharOrLifetimeUnsupported、浮点
 FloatUnsupported、属性 AttributeUnsupported、const 内调用
 ConstCallUnsupported、未声明调用 CallUndeclared/CallArity。
 
@@ -50,7 +63,8 @@ for 残余：数组/迭代器/方法链 ForIteratorUnsupported、缺界范围、
 解构模式 ForPatternUnsupported、for 变量重赋
 ForVarImmutableAssign、循环后引用 ForVarOutOfScope。
 cast 残余：f32/f64 CastFloatUnsupported、指针/引用 cast。
-泛型残余：单态化未实现（上表）；已知启发式误拒大写变量比较
+泛型残余：bound/const/泛型 struct/enum/impl（上表）；
+已知启发式误拒大写变量比较
 `a<B>(c)`（按泛型调用形拒，宁误拒不静默误读）。
 
 ## 已知展开器/SA 限制（转写器已绕开，报 BEAR）
