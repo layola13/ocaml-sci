@@ -6645,6 +6645,7 @@ pub fn lower_array_lit(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr,
                         let ((opnd, ty)) = lower_expr(ctx, env, (Some(elem.clone())), el);
                         if ty != elem {
                             err(el.espan, (format!("array element has type {}, expected {}", (ty_name(ty.clone())), (ty_name(elem.clone())))));
+                        }
                             let mut text = match el.edesc.clone() {
                                 Ident(name) => {
                                     mark_place_moved(ctx, env.clone(), el.espan, name.clone(), "by the array literal element fill".to_string());
@@ -6659,7 +6660,6 @@ pub fn lower_array_lit(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr,
                             };
                             emit(ctx, (format!("store {}+{}, {} as ptr", home.clone(), (i * 8), text.clone())));
                             emit(ctx, (format!("^{}", text.clone())))
-                        }
                     }
                     Slice_ty(inner) => {
                         let ((ptr, len, eelem)) = slice_pair(ctx, env, el);
@@ -6720,13 +6720,13 @@ pub fn lower_array_lit(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr,
                         let ((src, selem)) = lower_vec_value(ctx, env, Some((*velem).clone()), el);
                         if selem.clone() != (*velem).clone() {
                             err(el.espan, "array Vec element type mismatch".to_string());
+                        }
                             let mut d = addr_of(ctx, home.clone(), (i * 32));
                             copy_bytes(ctx, d.clone(), src.clone(), 32);
                             if i != 0 {
                                 emit(ctx, (format!("{}{}", "!".to_string(), d.clone())));
-                                consume_place_expr(ctx, env.clone(), el, "by the array literal element fill".to_string(), true)
                             }
-                        }
+                            consume_place_expr(ctx, env.clone(), el, "by the array literal element fill".to_string(), true)
                     }
                     _ => {
                         check_array_elem_ty(el.espan, elem.clone())

@@ -869,6 +869,43 @@ pub fn func_range(m: &Module, s: &FuncSig) -> (i64, i64) {
     }
 }
 
+pub fn fmt_g12(f: f64) -> String {
+    if f != f { return "nan".to_string(); }
+    if f == f64::INFINITY { return "inf".to_string(); }
+    if f == f64::NEG_INFINITY { return "-inf".to_string(); }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
+    }
+    let neg = f < 0.0;
+    let etxt = format!("{:.11e}", f.abs());
+    let mut parts = etxt.split('e');
+    let mant = parts.next().unwrap_or("0").to_string();
+    let exp: i64 = parts.next().unwrap_or("0").parse().unwrap_or(0);
+    let mut digits: String = mant.chars().filter(|c| *c != '.').collect();
+    while digits.len() > 1 && digits.ends_with('0') { digits.pop(); }
+    let n = digits.len() as i64;
+    let body = if exp < -4 || exp >= 12 {
+        let frac = if n > 1 { format!(".{}", &digits[1..]) } else { String::new() };
+        let esign = if exp < 0 { "-" } else { "+" };
+        let eabs = exp.abs();
+        let estr = if eabs < 10 { format!("0{}", eabs) } else { format!("{}", eabs) };
+        format!("{}{}e{}{}", &digits[..1], frac, esign, estr)
+    } else if exp >= n - 1 {
+        let mut s = digits.clone();
+        for _ in 0..(exp - (n - 1)) { s.push('0'); }
+        s
+    } else if exp >= 0 {
+        format!("{}.{}", &digits[..(exp + 1) as usize], &digits[(exp + 1) as usize..])
+    } else {
+        let mut s = "0.".to_string();
+        for _ in 0..(-exp - 1) { s.push('0'); }
+        s.push_str(&digits);
+        s
+    };
+    let out = if neg { format!("-{}", body) } else { body };
+    if out.contains('.') || out.contains('e') || out.contains('n') { out } else { format!("{}.", out) }
+}
+
 pub fn value_text(v: &value) -> String {
     match v {
         value::Reg(r) => r.clone(),
@@ -878,7 +915,7 @@ pub fn value_text(v: &value) -> String {
         // TODO-RS: syntax.ml:442 -- OCaml string_of_float prints
         // e.g. "1." / "1e+20"; Rattle {} prints "1" / "100000...".
         // Exact float spelling needs a shim decision (BEAR).
-        value::Float_lit(f) => format!("{}", f),
+        value::Float_lit(f) => fmt_g12(*f),
         value::Text_lit(t) => t.clone(),
     }
 }

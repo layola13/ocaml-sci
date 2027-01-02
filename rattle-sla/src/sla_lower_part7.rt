@@ -935,13 +935,13 @@ pub fn lower_block_into(ctx: &mut Ctx, env: &Env, b: &Block, result: ResultSlot)
              widths differ between branches)".to_string())
                 } else {
                     err(t.espan, (format!("{}{}", "branch tail has type ".to_string(), format!("{}{}", ((ty_name(sty.clone()))), format!("{}{}", ", expected ".to_string(), ((ty_name(aty.clone()))))))));
-                    copy_or_move_aggregate(ctx, t.espan, (if local {
-                        "tail_local".to_string()
-                    } else {
-                        "tail".to_string()
-                    }), home.clone(), src.clone(), aty.clone(), (fresh || local))
                 }
             }
+            copy_or_move_aggregate(ctx, t.espan, (if local {
+                "tail_local".to_string()
+            } else {
+                "tail".to_string()
+            }), home.clone(), src.clone(), aty.clone(), (fresh || local))
         }
         (Some(t), ResultSlot::Vec(home, elem)) => {
             let mut local = block_local_owned(ctx, env, &env_prime, &**t);
@@ -2157,12 +2157,12 @@ maxima.iter().fold(1i64, |acc: i64, m: &Option<i64>| std::cmp::max(acc, m.unwrap
             lower_block_into(ctx, &env_prime, &arm.body, result.clone());
             if !(block_diverges(ctx, &env_prime, &arm.body)) {
                 release_binders(ctx, &binder_entries);
-                { let snap = place_snapshot(ctx); let div = block_diverges(ctx, &env_prime, &arm.body); let mut v = vec![(snap, div)]; v.extend((*place_arms).clone()); *place_arms = v; }
-                if !(block_diverges(ctx, &env_prime, &arm.body)) {
-                    emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_end.clone()))));
-                    emit_label(ctx, l_next)
-                }
             }
+            { let snap = place_snapshot(ctx); let div = block_diverges(ctx, &env_prime, &arm.body); let mut v = vec![(snap, div)]; v.extend((*place_arms).clone()); *place_arms = v; }
+            if !(block_diverges(ctx, &env_prime, &arm.body)) {
+                emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_end.clone()))));
+            }
+            emit_label(ctx, l_next)
         }
         ctx.match_borrow_depth = saved_match_borrow_depth;
         restore_table(&mut ctx.ref_params, ref_params_pre_match.clone());
@@ -4232,6 +4232,7 @@ pub fn lower_stmts_body(ctx: &mut Ctx, env: &Env, stmts: Vec<Stmt>) -> (Env, boo
                             Let(name, _, v) | Let_const(name, _, v) => {
                                 if temp_drain_safe(&*v) {
                                     drain_temp_roots(ctx, roots_since);
+                                }
                                     let mut keep = [(match env_prime.iter().find(|(__k, _)| __k.as_str() == name.as_str()).map(|(_, __v)| __v.clone()) {
                                         /* The binding adopts its computed-string buffer;
                   nested piece buffers still drain.
@@ -4268,17 +4269,17 @@ pub fn lower_stmts_body(ctx: &mut Ctx, env: &Env, stmts: Vec<Stmt>) -> (Env, boo
                                             }
                                         })
                                     }
-                                }
                             }
                             Expr_stmt(v) => {
                                 if temp_drain_safe(&*v) {
                                     drain_temp_roots(ctx, roots_since);
-                                    drain_computed_str_bufs(ctx, bufs_since)
                                 }
+                                    drain_computed_str_bufs(ctx, bufs_since)
                             }
                             Place_assign(_, _, v) => {
                                 if temp_drain_safe(&*v) {
                                     drain_temp_roots(ctx, roots_since);
+                                }
                                     let mut keep = if sla_error::is_rattle_compat() {
                                         Vec::new()
                                     } else {
@@ -4296,7 +4297,6 @@ pub fn lower_stmts_body(ctx: &mut Ctx, env: &Env, stmts: Vec<Stmt>) -> (Env, boo
                                         }
                                     };
                                     drain_computed_str_bufs_except(ctx, bufs_since, keep)
-                                }
                             }
                             _ => {
                                 ()
@@ -7232,14 +7232,14 @@ pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
             ctx.loops = ctx.loops[1..].to_vec();
             if !ctx.diverged {
                 emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_cond.clone()))));
-                emit_label(ctx, l_end.clone());
-                let mut diverges = stmt_diverges(ctx, env, s);
-                if diverges {
-                    emit_terminator(ctx, "panic(32)".to_string());
-                    ctx.diverged = diverges;
-                    (env.clone(), diverges)
-                } else { (env.clone(), diverges) }
-            } else { (env.clone(), true) }
+            }
+            emit_label(ctx, l_end.clone());
+            let mut diverges = stmt_diverges(ctx, env, s);
+            if diverges {
+                emit_terminator(ctx, "panic(32)".to_string());
+            }
+            ctx.diverged = diverges;
+            (env.clone(), diverges)
         }
         /* unit 21 S4b-3: body locals die at the iteration
          edge; release them before the back edge (a diverged
@@ -7308,7 +7308,7 @@ pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
                 let mut place_pre_loop = place_snapshot(ctx);
                 loop_frame_push(ctx, env_prime.clone());
                 let saved_packed = ctx.packed_mut_views.clone();
-                let ((_env_prime_prime, _diverged)) = lower_scoped_stmts(None, ctx, &body_env, &body); { let env_prime_prime = body_env.clone();
+                let ((env_prime_prime, _diverged)) = lower_scoped_stmts(None, ctx, &body_env, &body); {
                     if !ctx.diverged {
                         release_loop_locals(ctx, &env_prime_prime)
                     }
@@ -7321,19 +7321,17 @@ pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
                 let mut step_reachable = (!ctx.diverged) || body_has_continue(&body);
                 if !ctx.diverged {
                     emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_step.clone()))));
-                    if step_reachable {
-                        {
-                            emit_label(ctx, l_step.clone());
-                            let mut nxt = fresh_reg(ctx);
-                            emit(ctx, (format!("{}{}", (nxt), format!("{}{}", " = add ".to_string(), format!("{}{}", (slot.clone()), ", 1".to_string())))));
-                            let mut v = copy_operand(ctx, s.sspan, Reg(nxt.clone()), ty);
-                            emit(ctx, (format!("{}{}", (slot.clone()), format!("{}{}", " = ".to_string(), ((operand_text(v)))))));
-                            emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_cond.clone()))))
-                        };
-                        emit_label(ctx, l_end.clone());
-                        (env.clone(), false)
-                    } else { (env.clone(), false) }
-                } else { (env.clone(), true) }
+                }
+                if step_reachable {
+                    emit_label(ctx, l_step.clone());
+                    let mut nxt = fresh_reg(ctx);
+                    emit(ctx, (format!("{}{}", (nxt), format!("{}{}", " = add ".to_string(), format!("{}{}", (slot.clone()), ", 1".to_string())))));
+                    let mut v = copy_operand(ctx, s.sspan, Reg(nxt.clone()), ty);
+                    emit(ctx, (format!("{}{}", (slot.clone()), format!("{}{}", " = ".to_string(), ((operand_text(v)))))));
+                    emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_cond.clone()))));
+                }
+                emit_label(ctx, l_end.clone());
+                (env.clone(), false)
             
         }
         /* unit 21 S4b-3: release body locals at the iteration
@@ -7460,7 +7458,7 @@ pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
                 loop_frame_push(ctx, env_prime.clone());
                 let mut was_borrow_param = ctx.borrow_params.contains_key(name.as_str());
                 if key == CollKey::Str_key { { let _ = ctx.borrow_params.insert(name.clone(), ()); } } if true {
-                    let ((_env_prime_prime, _diverged)) = lower_scoped_stmts(None, ctx, &body_env, &body); { let env_prime_prime = body_env.clone();
+                    let ((env_prime_prime, _diverged)) = lower_scoped_stmts(None, ctx, &body_env, &body); {
                         if !ctx.diverged {
                             release_loop_locals(ctx, &env_prime_prime)
                         }
@@ -7473,19 +7471,17 @@ pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
                         let mut step_reachable = (!ctx.diverged) || body_has_continue(&body);
                         if !ctx.diverged {
                             emit_terminator(ctx, (format!("jmp {}", l_step)));
-                            if step_reachable {
-                                {
-                                    emit_label(ctx, l_step.clone());
-                                    let mut nxt = fresh_reg(ctx);
-                                    emit(ctx, (format!("{} = add {}, 1", nxt, slot)));
-                                    emit(ctx, (format!("{} = {}", slot, nxt)));
-                                    emit_terminator(ctx, (format!("jmp {}", l_cond)))
-                                };
-                                emit_label(ctx, l_end.clone());
-                                release_at(ctx, snap.clone(), coll_ty.clone());
-                                (env.clone(), false)
-                            } else { (env.clone(), false) }
-                        } else { (env.clone(), false) }
+                        }
+                        if step_reachable {
+                            emit_label(ctx, l_step.clone());
+                            let mut nxt = fresh_reg(ctx);
+                            emit(ctx, (format!("{} = add {}, 1", nxt, slot)));
+                            emit(ctx, (format!("{} = {}", slot, nxt)));
+                            emit_terminator(ctx, (format!("jmp {}", l_cond)));
+                        }
+                        emit_label(ctx, l_end.clone());
+                        release_at(ctx, snap.clone(), coll_ty.clone());
+                        (env.clone(), false)
                     } else { (env.clone(), false) }
                 } else { (env.clone(), false) }
             } else { (env.clone(), false) }

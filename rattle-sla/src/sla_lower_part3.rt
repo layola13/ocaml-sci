@@ -1101,12 +1101,12 @@ pub fn lower_slice_return(ctx: &mut Ctx, env: &Env, e: &Expr, elem: Ty) {
     let ((ptr, len, eelem)) = slice_pair(ctx, env, e);
     if eelem != elem {
         err(e.espan, (format!("{}{}", "return value has type ".to_string(), format!("{}{}", ((ty_name((Slice_ty(Box::new(eelem)))))), format!("{}{}", ", expected ".to_string(), ((ty_name((Slice_ty(Box::new(elem.clone())))))))))));
+    }
         let mut ptr = slice_heap_copy(ctx, e.espan, ptr, len.clone(), elem.clone());
         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (out), format!("{}{}", "+0, ".to_string(), format!("{}{}", (ptr), " as ptr".to_string()))))));
         emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (out), format!("{}{}", "+8, ".to_string(), format!("{}{}", (len.clone()), " as u64".to_string()))))));
         release_for_return(ctx, env, (Some(e.clone())));
         emit_terminator(ctx, "return".to_string())
-    }
 }
 
 // OCaml line 13281

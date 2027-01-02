@@ -586,13 +586,13 @@ pub fn lower_assoc_call(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr
                                             if width >= 64 {
                                                 "9223372036854775807".to_string()
                                             } else {
-                                                ((1 << (width - 1)) - 1).to_string()
+                                                ((1i64 << (width - 1)) - 1).to_string()
                                             }
                                         } else {
                                             if width >= 64 {
                                                 "-1".to_string()
                                             } else {
-                                                ((1 << width) - 1).to_string()
+                                                ((1i64 << width) - 1).to_string()
                                             }
                                         }
                                     })
@@ -605,7 +605,7 @@ pub fn lower_assoc_call(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr
                                             if width >= 64 {
                                                 "-9223372036854775808".to_string()
                                             } else {
-                                                (-(1 << (width - 1))).to_string()
+                                                (-(1i64 << (width - 1))).to_string()
                                             }
                                         } else {
                                             "0".to_string()
@@ -2216,7 +2216,7 @@ pub fn lower_computed_pieces(ctx: &mut Ctx, span: Span, pieces: Vec<FmtPiece>, m
                         } else {
                             {
                                 let mut r = fresh_reg(ctx);
-                                emit(ctx, (format!("{}{}", (r), format!("{}{}", " = and ".to_string(), format!("{}{}", ((operand_text(v.clone()))), format!("{}{}", ", ".to_string(), ((1 << bits) - 1).to_string()))))));
+                                emit(ctx, (format!("{}{}", (r), format!("{}{}", " = and ".to_string(), format!("{}{}", ((operand_text(v.clone()))), format!("{}{}", ", ".to_string(), ((1i64 << bits) - 1).to_string()))))));
                                 Reg(r)
                             }
                         }
@@ -2572,7 +2572,7 @@ pub fn lower_format_print(ctx: &mut Ctx, env: &Env, span: Span, fmt: String, arg
                                     } else {
                                         {
                                             let mut r = fresh_reg(ctx);
-                                            emit(ctx, (format!("{}{}", (r), format!("{}{}", " = and ".to_string(), format!("{}{}", ((operand_text(v.clone()))), format!("{}{}", ", ".to_string(), ((1 << bits) - 1).to_string()))))));
+                                            emit(ctx, (format!("{}{}", (r), format!("{}{}", " = and ".to_string(), format!("{}{}", ((operand_text(v.clone()))), format!("{}{}", ", ".to_string(), ((1i64 << bits) - 1).to_string()))))));
                                             Reg(r)
                                         }
                                     }

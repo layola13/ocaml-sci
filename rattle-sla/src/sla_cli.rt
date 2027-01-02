@@ -874,13 +874,52 @@ pub fn int_lexeme(raw: &str) -> String {
     s
 }
 
+
+// OCaml Printf.sprintf "%.17g" (batch16): 17 significant digits,
+// trailing zeros trimmed, exponent form iff exp < -4 || exp >= 17.
+pub fn fmt_g17(f: f64) -> String {
+    if f != f { return "nan".to_string(); }
+    if f == f64::INFINITY { return "inf".to_string(); }
+    if f == f64::NEG_INFINITY { return "-inf".to_string(); }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
+    }
+    let neg = f < 0.0;
+    let etxt = format!("{:.16e}", f.abs());
+    let mut parts = etxt.split('e');
+    let mant = parts.next().unwrap_or("0").to_string();
+    let exp: i64 = parts.next().unwrap_or("0").parse().unwrap_or(0);
+    let mut digits: String = mant.chars().filter(|c| *c != '.').collect();
+    while digits.len() > 1 && digits.ends_with('0') { digits.pop(); }
+    let n = digits.len() as i64;
+    let body = if exp < -4 || exp >= 17 {
+        let frac = if n > 1 { format!(".{}", &digits[1..]) } else { String::new() };
+        let esign = if exp < 0 { "-" } else { "+" };
+        let eabs = exp.abs();
+        let estr = if eabs < 10 { format!("0{}", eabs) } else { format!("{}", eabs) };
+        format!("{}{}e{}{}", &digits[..1], frac, esign, estr)
+    } else if exp >= n - 1 {
+        let mut s = digits.clone();
+        for _ in 0..(exp - (n - 1)) { s.push('0'); }
+        s
+    } else if exp >= 0 {
+        format!("{}.{}", &digits[..(exp + 1) as usize], &digits[(exp + 1) as usize..])
+    } else {
+        let mut s = "0.".to_string();
+        for _ in 0..(-exp - 1) { s.push('0'); }
+        s.push_str(&digits);
+        s
+    };
+    if neg { format!("-{}", body) } else { body }
+}
+
 pub fn float_lexeme(v: f64) -> String {
 if v!=v {unsupported("NaN float literal is outside the CLI subset".to_string());
   }
   if v==f64::INFINITY||v==f64::NEG_INFINITY {
     unsupported("infinite float literal is outside the CLI subset".to_string());
   }
-  let s =format!("{:.17}", v);
+  let s = fmt_g17(v);
   if s.contains('.')||s.contains('e') {s} else{s+".0"
   }
 }

@@ -4042,7 +4042,7 @@ pub fn rewrite_tuple_struct_ctors(prog: Program) -> Program {
                 if methods.is_empty() {
                     None
                 } else {
-                    methods.reverse();
+                    // batch16: push accumulation is already in order; OCaml cons+rev
                     Some(Impl({ let mut __u = (im).clone(); __u.imethods = methods.clone(); __u }))
                 }
             }
@@ -4052,7 +4052,7 @@ pub fn rewrite_tuple_struct_ctors(prog: Program) -> Program {
         };
         if let Some(__d) = __decl { decls.push(__d); }
     }
-    extra_decls.reverse();
+    // batch16: extra_decls push order is already source order
     let mut decls = [decls, extra_decls].concat();
     let mut out_decls: Vec<Decl> = Vec::new();
     for d in decls.iter() {
@@ -4895,6 +4895,7 @@ pub fn lower_program(prog: Program) -> String {
           L_PB_F:\n\
          \u{20}call @sa_print_bytes({}, 5)\n\
          \u{20}return\n\n", true_const, false_const)));
+                                                                            }
                                                                                 for __x in ({ let mut __v = ctx.simd_helper_order.clone(); __v.reverse(); __v }).iter() { ((|helper| {
                                                                                     let ((elem, lanes, sa_op, result_elem)) = ctx.simd_helpers.get(&helper).cloned().expect("Not_found");
                                                                                     let mut stride = elem_stride(elem);
@@ -4945,7 +4946,6 @@ pub fn lower_program(prog: Program) -> String {
                                                                                         "r0".to_string()
                                                                                     }), (prim_name(result_elem)))))
                                                                                 }))(__x.clone()) };
-                                                                            }
                                                                                 if ctx.need_f32_fmt {
                                                                                     head.push_str(&"@__sla_fmt_f32_shortest_into(v: f32, out: ptr, cap: u64, lenout: ptr) -> void:\n\
        L_ENTRY:\n\

@@ -839,7 +839,7 @@ pub fn lower_prim_builtin(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, t: Pr
         if width >= 64 {
             "-9223372036854775808".to_string()
         } else {
-            (-(1 << (width - 1))).to_string()
+            (-(1i64 << (width - 1))).to_string()
         }
     } else {
         "0".to_string()
@@ -848,13 +848,13 @@ pub fn lower_prim_builtin(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, t: Pr
         if width >= 64 {
             "9223372036854775807".to_string()
         } else {
-            ((1 << (width - 1)) - 1).to_string()
+            ((1i64 << (width - 1)) - 1).to_string()
         }
     } else {
         if width >= 64 {
             "-1".to_string()
         } else {
-            ((1 << width) - 1).to_string()
+            ((1i64 << width) - 1).to_string()
         }
     };
     fn select(ctx: &mut Ctx, cond: String, then_text: String, else_text: String, rty: PrimType) -> String {
@@ -1338,7 +1338,7 @@ pub fn lower_prim_builtin(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, t: Pr
                                         let mut bits = if width >= 64 {
                                             a
                                         } else {
-                                            emit_op(ctx, "and".to_string(), ((a).clone()).clone(), (((1 << width) - 1).to_string()))
+                                            emit_op(ctx, "and".to_string(), ((a).clone()).clone(), (((1i64 << width) - 1).to_string()))
                                         };
                                         let mut other = emit_op(ctx, "sub".to_string(), (width.to_string()), ((n).clone()).clone());
                                         let mut other = emit_op(ctx, "urem".to_string(), other, (width.to_string()));
@@ -1472,7 +1472,7 @@ pub fn lower_prim_builtin(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, t: Pr
                                         let mut bits = if width >= 64 {
                                             a
                                         } else {
-                                            emit_op(ctx, "and".to_string(), ((a).clone()).clone(), (((1 << width) - 1).to_string()))
+                                            emit_op(ctx, "and".to_string(), ((a).clone()).clone(), (((1i64 << width) - 1).to_string()))
                                         };
                                         let mut result = Box::new((width.to_string()));
                                         if mname == "count_ones".to_string() {
@@ -1525,7 +1525,7 @@ pub fn lower_prim_builtin(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, t: Pr
                                         let mut masked = if width >= 64 {
                                             a
                                         } else {
-                                            emit_op(ctx, "and".to_string(), ((a).clone()).clone(), (((1 << width) - 1).to_string()))
+                                            emit_op(ctx, "and".to_string(), ((a).clone()).clone(), (((1i64 << width) - 1).to_string()))
                                         };
                                         let mut vm1 = emit_op(ctx, "sub".to_string(), ((masked).clone()).clone(), "1".to_string());
                                         let mut lz = Box::new((width.to_string()));
@@ -1551,7 +1551,7 @@ pub fn lower_prim_builtin(ctx: &mut Ctx, env: &Env, e: &Expr, recv: &Expr, t: Pr
                                         let mut bits = if width >= 64 {
                                             a
                                         } else {
-                                            emit_op(ctx, "and".to_string(), ((a).clone()).clone(), (((1 << width) - 1).to_string()))
+                                            emit_op(ctx, "and".to_string(), ((a).clone()).clone(), (((1i64 << width) - 1).to_string()))
                                         };
                                         let mut result = Box::new("0".to_string());
                                         if mname == "reverse_bits".to_string() {

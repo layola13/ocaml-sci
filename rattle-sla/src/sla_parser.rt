@@ -508,76 +508,77 @@ pub fn unsupported(st: &mut State, what: impl Into<String>) -> ! { let what: Str
    the unit-1 surface needs plus slabob R5-C [\xHH] (one byte,
    packed.rt byte-string data) and [\u{...}] (one codepoint,
    UTF-8 encoded); anything else is a loud error. */
-pub fn decode_string(st: &mut State, raw: String) -> String {    
-  let n = ocaml_string::length(&raw) ;
-  let mut buf = String::with_capacity( ((max( 0 , (n - 2))) as usize)) ;
-  fn go(buf: &mut String, n: i64, raw: &String, st: &mut State, i: i64) {    
-    if i < n - 1 { {
-      match ocaml_string::get(raw, i) {
-       '\\' => {
-          if i + 1 >= n - 1 { err( st , "unterminated string escape") };
-          (match ocaml_string::get(raw, i + 1) {
-            'n' => { ocaml_buffer::add_char( &mut *buf , '\n'); go(buf, n, raw, st,  (i + 2)) },
-            't' => { ocaml_buffer::add_char( &mut *buf , '\t'); go(buf, n, raw, st,  (i + 2)) },
-            'r' => { ocaml_buffer::add_char( &mut *buf , '\r'); go(buf, n, raw, st,  (i + 2)) },
-            '0' => { ocaml_buffer::add_char( &mut *buf , '\u{0}'); go(buf, n, raw, st,  (i + 2)) },
-            '\\' => { ocaml_buffer::add_char( &mut *buf , '\\'); go(buf, n, raw, st,  (i + 2)) },
-            '"' => { ocaml_buffer::add_char( &mut *buf , '"'); go(buf, n, raw, st,  (i + 2)) },
-            '\'' => { ocaml_buffer::add_char( &mut *buf , '\''); go(buf, n, raw, st,  (i + 2)) },
-            'x' => {
-               let hex = |j| {   
-                 if j >= n - 1 { -1
-                 } else {
-                   let c = ocaml_string::get(raw, j) ;
-                   if c >= '0' && c <= '9' {  (c as i64) - 48
-                   } else { if c >= 'a' && c <= 'f' {  (c as i64) - 87
-                   } else { if c >= 'A' && c <= 'F' {  (c as i64) - 55
-                   } else { -1 } } } } };
-               
-               let hi = hex( (i + 2)) ; let lo = hex( (i + 3)) ;
-               if hi < 0 || lo < 0 {
-                 err( st , "string escape '\\x' needs two hex digits") };
-               ocaml_buffer::add_char( &mut *buf , (ocaml_char::chr( ((hi * 16) + lo))));
-               go(buf, n, raw, st,  (i + 4)) },
-            'u' => {
-               if i + 2 >= n - 1 || ocaml_string::get(raw, i + 2) != '{' {
-                 err( st , "string escape '\\u' needs a {hex} codepoint") };
-               fn scan(n: i64, raw: &String, st: &mut State, j: i64, acc: i64, ndig: i64) -> (i64, i64) {      
-                 if j >= n - 1 {
-                   err( st , "unterminated string escape '\\u{...}'")
-                 } else { if ocaml_string::get(raw, j) == '}' {
-                   if ndig == 0 {
-                     err( st , "string escape '\\u{}' needs hex digits")
-                   } else { (acc, j + 1) }
-                 } else {
-                   let c = ocaml_string::get(raw, j) ;
-                   let v =
-                     if c >= '0' && c <= '9' {  (c as i64) - 48
-                     } else { if c >= 'a' && c <= 'f' {  (c as i64) - 87
-                     } else { if c >= 'A' && c <= 'F' {  (c as i64) - 55
-                     } else { -1 } } }
-                   ;
-                   if v < 0 {
-                     err( st , "string escape '\\u{...}' needs hex digits") };
-                   scan(n, raw, st,  (j + 1) , ((acc * 16) + v) , (ndig + 1)) } } }
-               
-               let (cp, next) = scan(n, raw, st,  (i + 3) , 0 , 0) ;
-               if cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)
-               {
-                 err( st
-                   , (format!(
-                      "string escape '\\u{{{}}}' is not a Unicode scalar value"
-                      , cp))) };
-               ocaml_buffer::add_utf_8_uchar( &mut *buf , ( (cp as u32)));
-               go(buf, n, raw, st,  next) },
-            c => { err( st , (format!( "unsupported string escape '\\{}'" , c))) },
-}) },
-       c => { ocaml_buffer::add_char( &mut *buf , c); go(buf, n, raw, st,  (i + 1)) },
-}
-    } } }
-  
-  go(&mut buf, n, &raw, st,  1);
-  ocaml_buffer::contents(buf.clone())
+pub fn decode_string(st: &mut State, raw: String) -> String {
+  // batch16: OCaml strings are bytes; collect bytes and decode
+  // UTF-8 once at the end (per-byte add_char double-encoded
+  // multi-byte sequences: "é" became "Ã©", len 4 not 2).
+  let bytes = raw.as_bytes().to_vec();
+  let n = bytes.len() as i64;
+  let mut buf: Vec<u8> = Vec::new();
+  let mut i: i64 = 1;
+  while i < n - 1 {
+    let c = bytes[i as usize];
+    if c == b'\\' {
+      if i + 1 >= n - 1 { err(st, "unterminated string escape"); }
+      match bytes[(i + 1) as usize] {
+        b'n' => { buf.push(b'\n'); i += 2; }
+        b't' => { buf.push(b'\t'); i += 2; }
+        b'r' => { buf.push(b'\r'); i += 2; }
+        b'0' => { buf.push(0); i += 2; }
+        b'\\' => { buf.push(b'\\'); i += 2; }
+        b'"' => { buf.push(b'"'); i += 2; }
+        b'\'' => { buf.push(b'\''); i += 2; }
+        b'x' => {
+          let hex = |j: i64| -> i64 {
+            if j >= n - 1 { -1 } else {
+              let c = bytes[j as usize];
+              if c >= b'0' && c <= b'9' { c as i64 - 48 }
+              else if c >= b'a' && c <= b'f' { c as i64 - 87 }
+              else if c >= b'A' && c <= b'F' { c as i64 - 55 }
+              else { -1 }
+            }
+          };
+          let hi = hex(i + 2); let lo = hex(i + 3);
+          if hi < 0 || lo < 0 { err(st, "string escape '\\x' needs two hex digits"); }
+          buf.push((hi * 16 + lo) as u8);
+          i += 4;
+        }
+        b'u' => {
+          if i + 2 >= n - 1 || bytes[(i + 2) as usize] != b'{' {
+            err(st, "string escape '\\u' needs a {hex} codepoint");
+          }
+          let mut j = i + 3; let mut acc: i64 = 0; let mut ndig: i64 = 0;
+          loop {
+            if j >= n - 1 { err(st, "unterminated string escape '\\u{...}'"); }
+            let c = bytes[j as usize];
+            if c == b'}' {
+              if ndig == 0 { err(st, "string escape '\\u{}' needs hex digits"); }
+              break;
+            }
+            let v = if c >= b'0' && c <= b'9' { c as i64 - 48 }
+              else if c >= b'a' && c <= b'f' { c as i64 - 87 }
+              else if c >= b'A' && c <= b'F' { c as i64 - 55 }
+              else { -1 };
+            if v < 0 { err(st, "string escape '\\u{...}' needs hex digits"); }
+            acc = acc * 16 + v; ndig += 1; j += 1;
+          }
+          if acc > 0x10FFFF || (acc >= 0xD800 && acc <= 0xDFFF) {
+            err(st, format!("string escape '\\u{{{}}}' is not a Unicode scalar value", acc));
+          }
+          let mut tmp = [0u8; 4];
+          if let Some(ch) = char::from_u32(acc as u32) {
+            buf.extend_from_slice(ch.encode_utf8(&mut tmp).as_bytes());
+          }
+          i = j + 1;
+        }
+        c => { err(st, format!("unsupported string escape '\\{}'", c as char)); }
+      }
+    } else {
+      buf.push(c);
+      i += 1;
+    }
+  }
+  String::from_utf8_lossy(&buf).into_owned()
 }
 
 pub fn prim_of_name(__arg: String) -> Option<sa_types::PrimType> { match __arg.as_str() {   

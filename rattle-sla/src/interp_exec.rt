@@ -2001,13 +2001,13 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 let v = le(4);
                 // ---- OCaml line 14670 ----
                 let f = int32_float_of_bits((int32_of_int((v))));
-                (format!("{:.17}", f), (pos + 4))
+                (fmt_g17(f), (pos + 4))
             },
             // ---- OCaml line 14672 ----
             5 => {
                 // ---- OCaml line 14673 ----
                 let v = le(8);
-                (format!("{:.17}", (int64_float_of_bits(v.clone()))), (pos + 8))
+                (fmt_g17(int64_float_of_bits(v.clone())), (pos + 8))
             },
             // ---- OCaml line 14675 ----
             10 => {
@@ -8303,7 +8303,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                             },
                             // ---- OCaml line 18159 ----
                             "sa_pg_bind_f64" => {
-                                Some((Some((format!("{:.17}", (to_float((need(2)))))))))
+                                Some((Some((fmt_g17(to_float((need(2))))))))
                             },
                             // ---- OCaml line 18163 ----
                             _ => {

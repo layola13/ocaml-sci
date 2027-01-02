@@ -232,11 +232,11 @@ let (digits,_suf) =split_suffix(lexeme);
        }
        let r =(radix as i64);
        let lo_lo =(lo&0xffffffffi64);
-       let lo_hi =(lo>>32);
+       let lo_hi =((lo as u64)>>32) as i64;
        let p0 =lo_lo.wrapping_mul(r);
-       let p1 =(lo_hi.wrapping_mul(r)).wrapping_add(((p0>>32)))
+       let p1 =(lo_hi.wrapping_mul(r)).wrapping_add((((p0 as u64)>>32) as i64))
                                                     ;
-       let carry =(p1>>32);
+       let carry =((p1 as u64)>>32) as i64;
        let new_lo =
          (((((p1&0xffffffffi64))<<32))|((p0&0xffffffffi64)))
 

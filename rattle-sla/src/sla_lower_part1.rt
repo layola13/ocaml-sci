@@ -140,9 +140,48 @@ pub fn operand_text(__arg: Operand) -> String {
     }
 }
 
+
+// OCaml Printf.sprintf "%.17g" (batch16): 17 significant digits,
+// trailing zeros trimmed, exponent form iff exp < -4 || exp >= 17.
+pub fn fmt_g17(f: f64) -> String {
+    if f != f { return "nan".to_string(); }
+    if f == f64::INFINITY { return "inf".to_string(); }
+    if f == f64::NEG_INFINITY { return "-inf".to_string(); }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
+    }
+    let neg = f < 0.0;
+    let etxt = format!("{:.16e}", f.abs());
+    let mut parts = etxt.split('e');
+    let mant = parts.next().unwrap_or("0").to_string();
+    let exp: i64 = parts.next().unwrap_or("0").parse().unwrap_or(0);
+    let mut digits: String = mant.chars().filter(|c| *c != '.').collect();
+    while digits.len() > 1 && digits.ends_with('0') { digits.pop(); }
+    let n = digits.len() as i64;
+    let body = if exp < -4 || exp >= 17 {
+        let frac = if n > 1 { format!(".{}", &digits[1..]) } else { String::new() };
+        let esign = if exp < 0 { "-" } else { "+" };
+        let eabs = exp.abs();
+        let estr = if eabs < 10 { format!("0{}", eabs) } else { format!("{}", eabs) };
+        format!("{}{}e{}{}", &digits[..1], frac, esign, estr)
+    } else if exp >= n - 1 {
+        let mut s = digits.clone();
+        for _ in 0..(exp - (n - 1)) { s.push('0'); }
+        s
+    } else if exp >= 0 {
+        format!("{}.{}", &digits[..(exp + 1) as usize], &digits[(exp + 1) as usize..])
+    } else {
+        let mut s = "0.".to_string();
+        for _ in 0..(-exp - 1) { s.push('0'); }
+        s.push_str(&digits);
+        s
+    };
+    if neg { format!("-{}", body) } else { body }
+}
+
 // OCaml line 59
 pub fn float_text(f: f64) -> String {
-    let mut s = format!("{:.17}", f) /* TODO-RS: Printf format precision/flags approximated (OCaml line 60) */;
+    let s = fmt_g17(f);
     if s.contains('.') || s.contains('e') || s.contains('n') {
         s
     } else {
@@ -3803,14 +3842,14 @@ pub fn int_lit_fits(lexeme: String, suffix_ty: Option<PrimType>, ty: PrimType, n
     }
     let width = sa_types::prim_type_bits(ty);
     if is_signed_ty(ty) {
-        let limit = if neg { 1 << (width - 1) } else { (1 << (width - 1)) - 1 };
+        let limit = if neg { 1i64 << (width - 1) } else { (1i64 << (width - 1)) - 1 };
         (bits as u64) <= (limit as u64)
     } else if neg {
         bits == 0
     } else if width >= 64 {
         true
     } else {
-        let limit = (1 << width) - 1;
+        let limit = (1i64 << width) - 1;
         (bits as u64) <= (limit as u64)
     }
 }
@@ -3888,8 +3927,8 @@ pub fn wrap_bits(bits: i64, ty: PrimType) -> i64 {
         bits
     } else {
         {
-            let mut masked = bits & ((1 << width) - 1);
-            if is_signed_ty(ty) && masked & (1 << (width - 1)) != 0 {
+            let mut masked = bits & ((1i64 << width) - 1);
+            if is_signed_ty(ty) && masked & (1i64 << (width - 1)) != 0 {
                 masked | ((-1) << width)
             } else {
                 masked
@@ -4051,13 +4090,13 @@ pub fn eval_const_int(ctx: &mut Ctx, ty: PrimType, e: &Expr) -> i64 {
                                 if width >= 64 {
                                     i64::MAX
                                 } else {
-                                    ((1 << (width - 1)) - 1) as i64
+                                    ((1i64 << (width - 1)) - 1) as i64
                                 }
                             } else {
                                 if width >= 64 {
                                     -1
                                 } else {
-                                    ((1 << width) - 1) as i64
+                                    ((1i64 << width) - 1) as i64
                                 }
                             }
                         }
@@ -4066,7 +4105,7 @@ pub fn eval_const_int(ctx: &mut Ctx, ty: PrimType, e: &Expr) -> i64 {
                                 if width >= 64 {
                                     i64::MIN
                                 } else {
-                                    (-(1 << (width - 1))) as i64
+                                    (-(1i64 << (width - 1))) as i64
                                 }
                             } else {
                                 0
