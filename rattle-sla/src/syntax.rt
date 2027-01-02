@@ -471,7 +471,7 @@ pub fn InstKindTag(k: InstKindTag) -> i64 {
     let mut i: i64 = 0;
     loop {
         if i as usize >= list.len() {
-            panic!("InstKindTag");
+            crate::sla_error::panic_loc(format!("InstKindTag"));
         } else if list[i as usize] == k {
             break i;
         } else {
@@ -494,7 +494,7 @@ pub fn op_kind_tag(k: OpKind) -> i64 {
     let mut i: i64 = 0;
     loop {
         if i as usize >= list.len() {
-            panic!("op_kind_tag");
+            crate::sla_error::panic_loc(format!("op_kind_tag"));
         } else if list[i as usize] == k {
             break i;
         } else {

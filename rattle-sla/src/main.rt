@@ -90,6 +90,7 @@ fn main() {
     // lines, full CLI dispatch) is not part of the 19-module
     // transcription yet; this wires the two sla_frontend entry
     // points only.  TODO-RS: transcribe bin/main.ml dispatch.
+    sla_error::install_panic_hook();
     sla_error::install_mem_watchdog();
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 3 && args[1] == "compile" {

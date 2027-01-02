@@ -4874,7 +4874,7 @@ let (env_prime, _) = lower_stmt(ctx, env, &Stmt { sdesc: Let(tmp, Some(declared)
                 exn => {
                     ctx.loops = saved_loops.clone();
                     ctx.macro_depth = ctx.macro_depth - 1;
-                    panic!("{:?}", exn)
+                    crate::sla_error::panic_loc(format!("{:?}", exn))
                 }
             }
         });

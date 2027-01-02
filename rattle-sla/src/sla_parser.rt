@@ -408,6 +408,10 @@ pub fn kind(st: &State) -> sla_lexer::Kind { cur(st).kind }
 pub fn span(st: &State) -> sla_error::Span { cur(st).span }
 
 pub fn advance(st: &mut State) {    if st.pos < ocaml_array::length(&st.toks) - 1 { st.pos = st.pos + 1 }
+  // Batch22: keep the panic-localization position at the
+  // current token, so a panic deep inside a declaration
+  // reports its own input line, not the declaration start.
+  crate::sla_error::set_span_pos(span(st));
 }
 
 pub fn err(st: &mut State, msg: impl Into<String>) -> ! { let msg: String = msg.into(); sla_error::error(span(st), msg) }
@@ -4150,7 +4154,7 @@ pats => { let pats = pats.to_vec();  XTuple( pats) },
                match (ocaml_list::rev( segs)).as_slice() {
 [v, rest @ ..] => { let v = v.clone(); let rest = rest.to_vec(); 
                    (ocaml_string::concat( "::" , (ocaml_list::rev( rest))), v) },
-[] => { panic!("assert false") },
+[] => { crate::sla_error::panic_loc(format!("assert false")) },
 }
              ;
              let finish = |inners: Vec<ExtPat>| -> ExtPat {   
@@ -5048,7 +5052,7 @@ pub fn parse_pattern(st: &mut State) -> Pattern {
                     { "__SlaIoErrorKind".to_string()
                     } else { ename }),
                    v ) },
-[] => { panic!("assert false") },
+[] => { crate::sla_error::panic_loc(format!("assert false")) },
 }
            ;
            let bindings =
@@ -9161,13 +9165,13 @@ pub fn parse_derive_decl(st: &mut State) -> Vec<Decl> {
    Keyword(__s) if (__s == "struct") => { (
       match parse_struct_decl( st) {
        Struct(sd) => { cons(Struct(sd.clone()), synthesize_derive_impl(st, sd, names.clone())) },
-       _ => { panic!("assert false") },
+       _ => { crate::sla_error::panic_loc(format!("assert false")) },
 }) },
    Keyword(__s) if (__s == "enum") => { (
       match parse_enum_decl( st) {
        Enum(ed) => {
           cons(Enum(ed.clone()), synthesize_derive_enum_impl(st, ed, names.clone())) },
-       _ => { panic!("assert false") },
+       _ => { crate::sla_error::panic_loc(format!("assert false")) },
 }) },
    Keyword(__s) if (__s == "union") => { (
       /* Z1: a union derives only Clone/Copy (the Rust
@@ -9181,7 +9185,7 @@ pub fn parse_derive_decl(st: &mut State) -> Vec<Decl> {
           if ocaml_list::mem("Copy".to_string(), names.clone()) {
              st.copy_types.insert(sd.sname.clone(), ()); };
           vec![Struct(sd.clone())] },
-       _ => { panic!("assert false") },
+       _ => { crate::sla_error::panic_loc(format!("assert false")) },
 }) },
    _ => {
       err( st
@@ -12156,8 +12160,9 @@ pub fn macro_def_tokens(toks: Vec<sla_lexer::Token>) -> Vec<(String, bool, Vec<s
 }
 
 /* NOTE-RS: signature of parse_program verified against call sites in batch2 (interface+bodies pass) (OCaml line 11596) */
-pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eval::Env>, seed_complete: bool, macro_seed: Vec<sla_lexer::Token>, toks: Vec<sla_lexer::Token>) -> Program {       
-        
+pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eval::Env>, seed_complete: bool, macro_seed: Vec<sla_lexer::Token>, toks: Vec<sla_lexer::Token>) -> Program {
+  crate::sla_error::set_phase("parse_mr_expand");
+
   /* Z2: imported [macro_rules!] definitions seed the
      expansion table before the file's own tokens, so an
      invocation expands with the defining module's body; a
@@ -12238,6 +12243,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
      and parentheses) register; anything else simply does
      not, and the array-length site errors loudly. */
   fn scan_const_lens(st: &mut State, toks: &Vec<sla_lexer::Token>) {
+    crate::sla_error::set_phase("scan_const_lens");
     let n = ocaml_array::length(toks);
     fn kind_at(toks: &Vec<sla_lexer::Token>, n: i64, i: i64) -> sla_lexer::Kind {
       if i < n { toks[i as usize].kind.clone() } else { Eof }
@@ -12249,38 +12255,49 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
         if pos.borrow().clone() < ocaml_array::length(arr) { arr[pos.borrow().clone() as usize].kind.clone() }
         else { Eof }
       }
-      fn expr(arr: &Vec<sla_lexer::Token>, pos: &RefCell<i64>, st: &State) -> i64 {
-        let v = shift(arr, pos, st);
+      /* Batch22: speculative eval in opt shape.  The OCaml
+         original raises Exit and the caller catches it, but
+         catch_unwind cannot recover panic_any(Exit) under
+         --unproved (Q1): an unknown/forward const reference
+         or a const division by zero trapped SIGILL with no
+         location (Komodo bob/sq died after the
+         parse_before_const_lens profile point; local repro
+         const A = UNKNOWN / B+1-forward / 10/0 all exit
+         132).  Every failure is None here, exactly the
+         OCaml catch result; later passes retry forward
+         references as the 4-pass scan intended. */
+      fn expr(arr: &Vec<sla_lexer::Token>, pos: &RefCell<i64>, st: &State) -> Option<i64> {
+        let v = shift(arr, pos, st)?;
         match peek(arr, pos) {
-         Symbol(Plus) => { *pos.borrow_mut() += 1; v + expr(arr, pos, st) },
-         Symbol(Minus) => { *pos.borrow_mut() += 1; v - expr(arr, pos, st) },
-         _ => { v },
+         Symbol(Plus) => { *pos.borrow_mut() += 1; Some(v + expr(arr, pos, st)?) },
+         Symbol(Minus) => { *pos.borrow_mut() += 1; Some(v - expr(arr, pos, st)?) },
+         _ => { Some(v) },
         }
       }
-      fn shift(arr: &Vec<sla_lexer::Token>, pos: &RefCell<i64>, st: &State) -> i64 {
-        let v = term(arr, pos, st);
+      fn shift(arr: &Vec<sla_lexer::Token>, pos: &RefCell<i64>, st: &State) -> Option<i64> {
+        let v = term(arr, pos, st)?;
         match peek(arr, pos) {
-         Symbol(Less_less) => { *pos.borrow_mut() += 1; v << term(arr, pos, st) },
-         Symbol(Greater_greater) => { *pos.borrow_mut() += 1; v >> term(arr, pos, st) },
-         _ => { v },
+         Symbol(Less_less) => { *pos.borrow_mut() += 1; Some(v << term(arr, pos, st)?) },
+         Symbol(Greater_greater) => { *pos.borrow_mut() += 1; Some(v >> term(arr, pos, st)?) },
+         _ => { Some(v) },
         }
       }
-      fn term(arr: &Vec<sla_lexer::Token>, pos: &RefCell<i64>, st: &State) -> i64 {
-        let v = factor(arr, pos, st);
+      fn term(arr: &Vec<sla_lexer::Token>, pos: &RefCell<i64>, st: &State) -> Option<i64> {
+        let v = factor(arr, pos, st)?;
         match peek(arr, pos) {
-         Symbol(Asterisk) => { *pos.borrow_mut() += 1; v * term(arr, pos, st) },
+         Symbol(Asterisk) => { *pos.borrow_mut() += 1; Some(v * term(arr, pos, st)?) },
          Symbol(Slash) => {
             *pos.borrow_mut() += 1;
-            let d = term(arr, pos, st);
-            if d == 0 { std::panic::panic_any(Exit) } else { v / d } },
+            let d = term(arr, pos, st)?;
+            if d == 0 { None } else { Some(v / d) } },
          Symbol(Percent) => {
             *pos.borrow_mut() += 1;
-            let d = term(arr, pos, st);
-            if d == 0 { std::panic::panic_any(Exit) } else { v % d } },
-         _ => { v },
+            let d = term(arr, pos, st)?;
+            if d == 0 { None } else { Some(v % d) } },
+         _ => { Some(v) },
         }
       }
-      fn factor(arr: &Vec<sla_lexer::Token>, pos: &RefCell<i64>, st: &State) -> i64 {
+      fn factor(arr: &Vec<sla_lexer::Token>, pos: &RefCell<i64>, st: &State) -> Option<i64> {
         match peek(arr, pos) {
          sla_lexer::Kind::Int_lit(lexeme) => {
             *pos.borrow_mut() += 1;
@@ -12301,46 +12318,37 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
               else { ocaml_string::sub(clean, 0, i) }
             }
             let clean = find(&strip(clean.clone()), 0);
-            match ocaml_int_of_string_opt(clean.clone()) {
-              Some(v) => { v },
-              None => { std::panic::panic_any(Exit) },
-            } },
+            ocaml_int_of_string_opt(clean.clone()) },
          sla_lexer::Kind::Ident(name) => {
             *pos.borrow_mut() += 1;
-            match st.const_lens.get(&name).cloned() {
-             Some(v) => { v },
-             None => { std::panic::panic_any(Exit) },
-            } },
-         Symbol(Minus) => { *pos.borrow_mut() += 1; -factor(arr, pos, st) },
+            st.const_lens.get(&name).cloned() },
+         Symbol(Minus) => { *pos.borrow_mut() += 1; Some(-factor(arr, pos, st)?) },
          Symbol(L_paren) => {
             *pos.borrow_mut() += 1;
-            let v = expr(arr, pos, st);
+            let v = expr(arr, pos, st)?;
             match peek(arr, pos) {
               Symbol(R_paren) => { *pos.borrow_mut() += 1 },
-              _ => { std::panic::panic_any(Exit) },
+              _ => { return None },
             };
-            v },
-         _ => { std::panic::panic_any(Exit) },
+            Some(v) },
+         _ => { None },
         }
       }
-      /* batch16: catch_unwind cannot recover panic_any(Exit)
-         under --unproved (Q1); a slice containing any token
-         outside the integer-expression grammar (e.g. a string
-         literal const) is not a const length: return None
-         without speculating. */
+      /* Batch16 whitelist pre-check kept: a slice containing
+         any token outside the integer-expression grammar
+         (e.g. a string literal const) is not a const length. */
       if arr.iter().any(|t| !matches!(t.kind, sla_lexer::Kind::Int_lit(_) | sla_lexer::Kind::Ident(_) | sla_lexer::Kind::Symbol(Plus | Minus | Asterisk | Slash | Percent | Less_less | Greater_greater | L_paren | R_paren))) {
         return None;
       }
-      match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let v = expr(&arr, &pos, st);
-        if pos.borrow().clone() == ocaml_array::length(&arr) { Some(v) } else { None }
-      })) { Ok(__v) => __v, Err(__e) => { None } }
+      let v = expr(&arr, &pos, st)?;
+      if pos.borrow().clone() == ocaml_array::length(&arr) { Some(v) } else { None }
     }
     for _pass in 1..=4 {
       let i = std::cell::RefCell::new(0);
       while i.borrow().clone() < n {
         { let __rs_scr = (kind_at(toks, n, i.borrow().clone()), kind_at(toks, n, i.borrow().clone() + 1)) ; match __rs_scr {
           (Keyword(__kw), sla_lexer::Kind::Ident(name)) if __kw == "const" && !st.const_lens.contains_key(&name) => {
+             crate::sla_error::set_span_pos(toks[i.borrow().clone() as usize].span);
              let j = std::cell::RefCell::new(i.borrow().clone() + 2);
              while j.borrow().clone() < n
                && kind_at(toks, n, j.borrow().clone()) != Symbol(Equal)
@@ -12398,7 +12406,9 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
   // rev(rev_append(d1, rev_append(d2, ...))) == d1 ++ d2 ++ ...
   let mut decls: Vec<Decl> = Vec::new();
   crate::sla_error::profile("parse_before_decls");
+  crate::sla_error::set_phase("parse_decls");
   while kind(&st) != Eof {
+    crate::sla_error::set_span_pos(span(&st));
     decls.extend(parse_decl(&mut st));
   }
   crate::sla_error::profile("parse_after_decls");
@@ -12554,6 +12564,13 @@ pub fn register_const_items(seed: TypeSurface, path: Vec<String>, env: &mut sla_
     |t: sla_lexer::Token| t.kind.clone() != Eof,
     sla_lexer::tokenize("@rattle_compat;"));
   for slice in extract_const_items(toks.clone()) {
+    // Batch22: speculative const-item parse; a panic inside
+    // cannot be recovered (Q1), so record phase + the item's
+    // own line first for the panic hook.
+    crate::sla_error::set_phase("register_const_items");
+    if !slice.is_empty() {
+      crate::sla_error::set_span_pos(slice[0].span);
+    }
     *const_prescan_depth.lock() += 1;
     let prog = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       Some(parse_program(Some(seed.clone()), None, false, Vec::new(),
@@ -12576,6 +12593,7 @@ pub fn register_const_items(seed: TypeSurface, path: Vec<String>, env: &mut sla_
   }
 }
 
-pub fn parse_source(seed: Option<TypeSurface>, const_seed: Option<sla_const_eval::Env>, seed_complete: Option<bool>, src: String) -> Program {      
+pub fn parse_source(seed: Option<TypeSurface>, const_seed: Option<sla_const_eval::Env>, seed_complete: Option<bool>, src: String) -> Program {
+  crate::sla_error::set_phase("lex");
   parse_program(seed, const_seed, seed_complete.unwrap_or(false), Vec::new(), sla_lexer::tokenize(&src))
 }

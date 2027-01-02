@@ -83,14 +83,14 @@ pub fn map2<T: Drop, U: Drop, V: Drop, F: FnMut(T, U) -> V + Drop>(
     ys: Vec<U>,
 ) -> Vec<V> {
     if xs.len() != ys.len() {
-        panic!("Invalid_argument: Util.map2");
+        crate::sla_error::panic_loc(format!("Invalid_argument: Util.map2"));
     }
     let mut out = Vec::with_capacity(xs.len());
     let mut ys = ys.into_iter();
     for x in xs {
         match ys.next() {
             Some(y) => out.push(f(x, y)),
-            None => panic!("Invalid_argument: Util.map2"),
+            None => crate::sla_error::panic_loc(format!("Invalid_argument: Util.map2")),
         }
     }
     out
@@ -564,26 +564,26 @@ pub fn read_channel_capped(path: &str) -> String {
         Ok(md) => {
             let len = md.len() as i64;
             if len > cap {
-                panic!(
+                crate::sla_error::panic_loc(format!(
                     "Sys_error: '{}' is {} bytes, over the {}-byte source cap (SA_MAX_SOURCE_BYTES)",
                     path, len, cap
-                );
+                ));
             }
         }
-        Err(e) => panic!("Sys_error: {}: {}", path, e),
+        Err(e) => crate::sla_error::panic_loc(format!("Sys_error: {}: {}", path, e)),
     }
     match std::fs::read(path) {
         Ok(bytes) => {
             if bytes.len() as i64 > cap {
-                panic!(
+                crate::sla_error::panic_loc(format!(
                     "Sys_error: '{}' is {} bytes, over the {}-byte source cap (SA_MAX_SOURCE_BYTES)",
                     path,
                     bytes.len(),
                     cap
-                );
+                ));
             }
             String::from_utf8_lossy(&bytes).into_owned()
         }
-        Err(e) => panic!("Sys_error: {}: {}", path, e),
+        Err(e) => crate::sla_error::panic_loc(format!("Sys_error: {}: {}", path, e)),
     }
 }

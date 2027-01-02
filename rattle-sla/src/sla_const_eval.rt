@@ -69,11 +69,17 @@ pub struct Not_const(pub String);
 pub struct Const_error(pub crate::sla_error::Span, pub String);
 
 pub fn not_const(msg: String) -> ! {
-    std::panic::panic_any(Not_const(msg))
+    // Batch22: was panic_any(Not_const) -- non-string payload
+    // reached the panic hook as "Box<dyn Any>" with no message.
+    crate::sla_error::panic_loc(format!("Not_const: {}", msg))
 }
 
 pub fn hard(span: crate::sla_error::Span, msg: String) -> ! {
-    std::panic::panic_any(Const_error(span, msg))
+    // Batch22: was panic_any(Const_error(span, msg)); record
+    // the span in the position registry so the panic hook
+    // prints this file:line:col, not the last phase position.
+    crate::sla_error::set_span_pos(span);
+    crate::sla_error::panic_loc(format!("Const_error: {}", msg))
 }
 
 // A const-fn / const declaration plus the module path it was

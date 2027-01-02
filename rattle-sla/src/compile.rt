@@ -34,10 +34,10 @@ pub fn load_path(
     if path.ends_with(".sab") {
         // OCaml: open_in_bin path; Util.read_channel_capped ic path;
         // close_in ic; Sab.decode s -- SAB excluded, loud.
-        panic!(
+        crate::sla_error::panic_loc(format!(
             "unimplemented compile.ml:3-7: Sab.decode excluded (SAB not built) (path {})",
             path
-        );
+        ));
     } else {
         // OCaml: Flattener.parse_file ~extra_paths ?contents
         // ?root_lines path

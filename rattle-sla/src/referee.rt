@@ -4006,14 +4006,14 @@ pub fn fn_size_limit() -> i64 {
 // (compile.rt set_* semantics; OCaml invalid_arg -> panic).
 pub fn set_fn_size_warn(n: i64) {
     if n <= 0 {
-        panic!("fn-size warn threshold must be positive");
+        crate::sla_error::panic_loc(format!("fn-size warn threshold must be positive"));
     }
     *FN_SIZE_WARN.lock() = n;
 }
 
 pub fn set_fn_size_limit(n: i64) {
     if n <= 0 {
-        panic!("fn-size error threshold must be positive");
+        crate::sla_error::panic_loc(format!("fn-size error threshold must be positive"));
     }
     *FN_SIZE_LIMIT.lock() = n;
 }

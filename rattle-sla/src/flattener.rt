@@ -5579,9 +5579,9 @@ pub fn parse_file_full(extra_paths: Vec<String>,
 pub fn parse_file(extra_paths: Vec<String>, contents: Option<String>,
                   root_lines: Option<i64>, path: &str) -> Module {
     if contents.is_some() || root_lines.is_some() {
-        panic!("flattener::parse_file: contents/root_lines snapshot \
+        crate::sla_error::panic_loc(format!("flattener::parse_file: contents/root_lines snapshot \
                 not expressible in batch-18 contract shape \
-                (path {}); use parse_file_full", path);
+                (path {}); use parse_file_full", path));
     }
     parse_file_full(extra_paths, None, None, path.to_string())
 }
@@ -5689,21 +5689,21 @@ pub fn dep_scan_content<F: Fn(&String, &String) -> String + Drop>(
             }
         } else if has_prefix(next, "INCLUDE!") {
             if macro_depth > 0 {
-                panic!("Failure: dependency_closure: INCLUDE in macro body");
+                crate::sla_error::panic_loc(format!("Failure: dependency_closure: INCLUDE in macro body"));
             }
             dep_handle(ctx0.clone(), scanned, worklist, &file, &content,
                        next, true, resolve_include);
             i = next + 8;
         } else if has_prefix(next, "INCLUDE_STR!") {
             if macro_depth > 0 {
-                panic!("Failure: dependency_closure: INCLUDE_STR in macro body");
+                crate::sla_error::panic_loc(format!("Failure: dependency_closure: INCLUDE_STR in macro body"));
             }
             dep_handle(ctx0.clone(), scanned, worklist, &file, &content,
                        next, false, resolve_include);
             i = next + 12;
         } else if has_prefix(next, "INCLUDE_BYTES!") {
             if macro_depth > 0 {
-                panic!("Failure: dependency_closure: INCLUDE_BYTES in macro body");
+                crate::sla_error::panic_loc(format!("Failure: dependency_closure: INCLUDE_BYTES in macro body"));
             }
             dep_handle(ctx0.clone(), scanned, worklist, &file, &content,
                        next, false, resolve_include);
@@ -5719,16 +5719,16 @@ pub fn dep_handle<F: Fn(&String, &String) -> String + Drop>(
     worklist: &mut Vec<String>, file: &String, content: &String,
     i: i64, is_sa: bool, resolve_include: &F) {
     let q = match sindex_from_opt(content, i, b'"') {
-        None => panic!("Failure: dependency_closure: INCLUDE without quoted path"),
+        None => crate::sla_error::panic_loc(format!("Failure: dependency_closure: INCLUDE without quoted path")),
         Some(q) => q,
     };
     let e = match sindex_from_opt(content, q + 1, b'"') {
-        None => panic!("Failure: dependency_closure: unterminated INCLUDE path"),
+        None => crate::sla_error::panic_loc(format!("Failure: dependency_closure: unterminated INCLUDE path")),
         Some(e) => e,
     };
     let raw = ssub(content, q + 1, e - q - 1);
     if crate::util::contains(&raw, "%") || crate::util::contains(&raw, "\\") {
-        panic!("Failure: dependency_closure: non-literal INCLUDE path");
+        crate::sla_error::panic_loc(format!("Failure: dependency_closure: non-literal INCLUDE path"));
     }
     let resolved = normalize_path(resolve_include(file, &raw));
     if is_sa {

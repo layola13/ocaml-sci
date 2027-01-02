@@ -2846,7 +2846,7 @@ pub fn deref_pointer(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Option<Ty>)
                     n
                 }
                 _ => {
-                    panic!("unreachable")
+                    crate::sla_error::panic_loc(format!("unreachable"))
                 }
             };
             let ((reg, ty, _pinned)) = lookup_env_t(inner.espan, env, &name);
@@ -3238,7 +3238,7 @@ pub fn lower_deref(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr, inn
                             load_payload_at(ctx, e.espan, addr, 0, elem)
                         }
                         None => {
-                            panic!("unreachable")
+                            crate::sla_error::panic_loc(format!("unreachable"))
                         }
                     }
                 }
@@ -5730,7 +5730,7 @@ pub fn string_operand(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, String) {
                 false
             }
             Ref( __bx20) if (match &__bx20.edesc { Deref(__bx21) => (match &__bx21.edesc { Ident(name) => ctx.ref_params.contains_key(name), _ => false }), _ => false }) && (match &*__bx20 { Expr { edesc: __g22_0, .. } => (match __g22_0 { Deref(__g23_0) => matches!(&**__g23_0, Expr { edesc: Ident(_), ..}), _ => false }), _ => false }) => {
-                let name = match *__bx20 { Expr { edesc: Deref( __bx21), ..} if matches!(&*__bx21, Expr { edesc: Ident(_), ..}) => { let name = match *__bx21 { Expr { edesc: Ident(name), ..} => {  name }, _ => panic!("box pattern"), }; name }, _ => panic!("box pattern"), };
+                let name = match *__bx20 { Expr { edesc: Deref( __bx21), ..} if matches!(&*__bx21, Expr { edesc: Ident(_), ..}) => { let name = match *__bx21 { Expr { edesc: Ident(name), ..} => {  name }, _ => crate::sla_error::panic_loc(format!("box pattern")), }; name }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                 false
             }
             Deref( __bx24) if (static_ty(ctx, env.clone(), &__bx24) == Some((Ref_ty(Box::new((Prim(PrimType::Ptr))))))) && matches!(&*__bx24, Expr { edesc: Index(_, _), ..}) => {
@@ -5877,7 +5877,7 @@ pub fn string_operand(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, String) {
                 false
             }
         }), _ => false }) => {
-            let name = match &inner.edesc { Ident(name) => name.clone(), _ => panic!("box pattern") };
+            let name = match &inner.edesc { Ident(name) => name.clone(), _ => crate::sla_error::panic_loc(format!("box pattern")) };
             let ((reg, ty, _)) = lookup_env_t(inner.espan, env, &name);
             let mut base = fresh_reg(ctx);
             emit(ctx, (format!("{}{}", base, format!("{}{}", " = load ".to_string(), format!("{}{}", reg, "+0 as ptr".to_string())))));
@@ -6372,11 +6372,11 @@ pub fn array_lit_elem(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr, 
             (*elem).clone()
         }
         Some((Ref_ty( __bx39))) if (elems == Vec::new() && sla_error::is_rattle_compat()) && matches!(&*__bx39, Slice_ty(_)) => {
-            let elem = match *__bx39 { Slice_ty(elem) => {  elem }, _ => panic!("box pattern"), };
+            let elem = match *__bx39 { Slice_ty(elem) => {  elem }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
             (*elem).clone()
         }
         Some((Mut_ref_ty( __bx40))) if (elems == Vec::new() && sla_error::is_rattle_compat()) && matches!(&*__bx40, Slice_ty(_)) => {
-            let elem = match *__bx40 { Slice_ty(elem) => {  elem }, _ => panic!("box pattern"), };
+            let elem = match *__bx40 { Slice_ty(elem) => {  elem }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
             (*elem).clone()
         }
         /* slabob bob-feed: [None => &[]] against [&[Value]]
@@ -6510,7 +6510,7 @@ pub fn lower_array_lit(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr,
                         Some((const_bits_of_lexeme(el.espan, lexeme, suf)))
                     }
                     Unary(Neg, __bx41) if matches!(&*__bx41, Expr { edesc: Int_lit(_, _), ..}) => {
-                        let (lexeme, suf) = match *__bx41 { Expr { edesc: Int_lit(lexeme, suf), ..} => {  (lexeme, suf) }, _ => panic!("box pattern"), };
+                        let (lexeme, suf) = match *__bx41 { Expr { edesc: Int_lit(lexeme, suf), ..} => {  (lexeme, suf) }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                         Some((-(const_bits_of_lexeme(el.espan, lexeme, suf))))
                     }
                     _ => {
@@ -6611,8 +6611,8 @@ pub fn lower_array_lit(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr,
                                 {
                                     match (sty.clone(), elem.clone()) {
                                         (Array_ty( __bx42, sn), Array_ty( __bx43, dn)) if (sn == dn) && matches!(&*__bx42, Prim(_)) && matches!(&*__bx43, Prim(_)) => {
-                                            let st = match *__bx42 { Prim(st) => {  st }, _ => panic!("box pattern"), };
-                                            let dt = match *__bx43 { Prim(dt) => {  dt }, _ => panic!("box pattern"), };
+                                            let st = match *__bx42 { Prim(st) => {  st }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
+                                            let dt = match *__bx43 { Prim(dt) => {  dt }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                                             if sn >= 16 {
                                                 prim_convert_array_loop(ctx, el.espan, d.clone(), src.clone(), (Prim(st)), (Prim(dt)), sn)
                                             } else {
@@ -6968,12 +6968,12 @@ pub fn lower_array_value(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty, i64
          binder) is the array at the borrow word.
 */
                 Some((Ref_ty( __bx48))) if matches!(&*__bx48, Array_ty(_, _)) => {
-                    let (elem, n) = match *__bx48 { Array_ty(elem, n) => {  (elem, n) }, _ => panic!("box pattern"), };
+                    let (elem, n) = match *__bx48 { Array_ty(elem, n) => {  (elem, n) }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                     let ((opnd, _ty)) = lower_expr(ctx, env, None, &*inner);
                     (operand_text(opnd), (*elem).clone(), n)
                 }
                 Some((Mut_ref_ty( __bx49))) if matches!(&*__bx49, Array_ty(_, _)) => {
-                    let (elem, n) = match *__bx49 { Array_ty(elem, n) => {  (elem, n) }, _ => panic!("box pattern"), };
+                    let (elem, n) = match *__bx49 { Array_ty(elem, n) => {  (elem, n) }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                     let ((opnd, _ty)) = lower_expr(ctx, env, None, &*inner);
                     (operand_text(opnd), (*elem).clone(), n)
                 }
@@ -7020,7 +7020,7 @@ pub fn lower_array_value(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty, i64
                     (home, elem, sl.sl_fields.len() as i64)
                 }
                 Some((Ref_ty( __bx50))) if (sla_error::is_rattle_compat() && (match &*__bx50 { Struct_ty(__sn) => __sn.starts_with(&"__SlaArr".to_string()), _ => false })) && matches!(&*__bx50, Struct_ty(_)) => {
-                    let sname = match *__bx50 { Struct_ty(sname) => {  sname }, _ => panic!("box pattern"), };
+                    let sname = match *__bx50 { Struct_ty(sname) => {  sname }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                     let mut sl = struct_layout(ctx, e.espan, sname);
                     let mut elem = match (sl.sl_fields).as_slice() {
                         [((_, fty, _)), ..] /* cons */ => {
@@ -7034,7 +7034,7 @@ pub fn lower_array_value(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty, i64
                     (home, elem, sl.sl_fields.len() as i64)
                 }
                 Some((Mut_ref_ty( __bx51))) if (sla_error::is_rattle_compat() && (match &*__bx51 { Struct_ty(__sn) => __sn.starts_with(&"__SlaArr".to_string()), _ => false })) && matches!(&*__bx51, Struct_ty(_)) => {
-                    let sname = match *__bx51 { Struct_ty(sname) => {  sname }, _ => panic!("box pattern"), };
+                    let sname = match *__bx51 { Struct_ty(sname) => {  sname }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                     let mut sl = struct_layout(ctx, e.espan, sname);
                     let mut elem = match (sl.sl_fields).as_slice() {
                         [((_, fty, _)), ..] /* cons */ => {
@@ -7144,11 +7144,11 @@ pub fn lower_array_value(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty, i64
                     (operand_text(opnd), (*elem).clone(), n)
                 }
                 Ref_ty( __bx52) if (sla_error::is_rattle_compat()) && matches!(&*__bx52, Array_ty(_, _)) => {
-                    let (elem, n) = match *__bx52 { Array_ty(elem, n) => {  (elem, n) }, _ => panic!("box pattern"), };
+                    let (elem, n) = match *__bx52 { Array_ty(elem, n) => {  (elem, n) }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                     (operand_text(opnd), (*elem).clone(), n)
                 }
                 Mut_ref_ty( __bx53) if (sla_error::is_rattle_compat()) && matches!(&*__bx53, Array_ty(_, _)) => {
-                    let (elem, n) = match *__bx53 { Array_ty(elem, n) => {  (elem, n) }, _ => panic!("box pattern"), };
+                    let (elem, n) = match *__bx53 { Array_ty(elem, n) => {  (elem, n) }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                     (operand_text(opnd), (*elem).clone(), n)
                 }
                 _ => {
@@ -7207,21 +7207,21 @@ pub fn lower_array_value(ctx: &mut Ctx, env: &Env, e: &Expr) -> (String, Ty, i64
                     (operand_text(opnd), elem, sl.sl_fields.len() as i64)
                 }
                 Ref_ty( __bx54) if matches!(&*__bx54, Array_ty(_, _)) => {
-                    let (elem, n) = match *__bx54 { Array_ty(elem, n) => {  (elem, n) }, _ => panic!("box pattern"), };
+                    let (elem, n) = match *__bx54 { Array_ty(elem, n) => {  (elem, n) }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                     (operand_text(opnd), (*elem).clone(), n)
                 }
                 Mut_ref_ty( __bx55) if matches!(&*__bx55, Array_ty(_, _)) => {
-                    let (elem, n) = match *__bx55 { Array_ty(elem, n) => {  (elem, n) }, _ => panic!("box pattern"), };
+                    let (elem, n) = match *__bx55 { Array_ty(elem, n) => {  (elem, n) }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                     (operand_text(opnd), (*elem).clone(), n)
                 }
                 Ref_ty( __bx56) if matches!(&*__bx56, Ref_ty(__b1) if matches!(&**__b1, Slice_ty(__b2) if matches!(&**__b2, Struct_ty(__sn) if simd_lane_ty(__sn.as_str()) != None))) => {
-                    let sname = match *__bx56 { Ref_ty( __bx57) if (match &*__bx57 { Slice_ty(__g59_0) => matches!(&**__g59_0, Struct_ty(_)), _ => false }) => { let sname = match *__bx57 { Slice_ty( __bx58) if matches!(&*__bx58, Struct_ty(_)) => { let sname = match *__bx58 { Struct_ty(sname) => {  sname }, _ => panic!("box pattern"), }; sname }, _ => panic!("box pattern"), }; sname }, _ => panic!("box pattern"), };
+                    let sname = match *__bx56 { Ref_ty( __bx57) if (match &*__bx57 { Slice_ty(__g59_0) => matches!(&**__g59_0, Struct_ty(_)), _ => false }) => { let sname = match *__bx57 { Slice_ty( __bx58) if matches!(&*__bx58, Struct_ty(_)) => { let sname = match *__bx58 { Struct_ty(sname) => {  sname }, _ => crate::sla_error::panic_loc(format!("box pattern")), }; sname }, _ => crate::sla_error::panic_loc(format!("box pattern")), }; sname }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
                     (match simd_lane_ty(sname.as_str()) {
                         Some(((elem, lanes))) => {
                             (operand_text(opnd), Prim(elem), lanes)
                         }
                         None => {
-                            panic!("unreachable")
+                            crate::sla_error::panic_loc(format!("unreachable"))
                         }
                     })
                 }
@@ -7484,11 +7484,11 @@ pub fn lower_index_read_rest(ctx: &mut Ctx, env: &Env, e: &Expr, target: &Expr, 
             lower_iter_index_read(ctx, env, e, target, idx, (*elem).clone())
         }
         Some((Ref_ty( __bx71))) if matches!(&*__bx71, Vec_ty(_)) => {
-            let elem = match *__bx71 { Vec_ty(elem) => {  elem }, _ => panic!("box pattern"), };
+            let elem = match *__bx71 { Vec_ty(elem) => {  elem }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
             lower_vec_index_read(ctx, env, e, target, idx, (*elem).clone())
         }
         Some((Mut_ref_ty( __bx72))) if matches!(&*__bx72, Vec_ty(_)) => {
-            let elem = match *__bx72 { Vec_ty(elem) => {  elem }, _ => panic!("box pattern"), };
+            let elem = match *__bx72 { Vec_ty(elem) => {  elem }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
             lower_vec_index_read(ctx, env, e, target, idx, (*elem).clone())
         }
         /* slabob r8c GHA fix: index through a stored [&Vec]
@@ -7498,11 +7498,11 @@ pub fn lower_index_read_rest(ctx: &mut Ctx, env: &Env, e: &Expr, target: &Expr, 
             lower_slice_index_read(ctx, env, e, target, idx, (*elem).clone())
         }
         Some((Ref_ty( __bx73))) if matches!(&*__bx73, Slice_ty(_)) => {
-            let elem = match *__bx73 { Slice_ty(elem) => {  elem }, _ => panic!("box pattern"), };
+            let elem = match *__bx73 { Slice_ty(elem) => {  elem }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
             lower_slice_index_read(ctx, env, e, target, idx, (*elem).clone())
         }
         Some((Mut_ref_ty( __bx74))) if matches!(&*__bx74, Slice_ty(_)) => {
-            let elem = match *__bx74 { Slice_ty(elem) => {  elem }, _ => panic!("box pattern"), };
+            let elem = match *__bx74 { Slice_ty(elem) => {  elem }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
             lower_slice_index_read(ctx, env, e, target, idx, (*elem).clone())
         }
         Some((Struct_ty(sname))) => {
@@ -7568,7 +7568,7 @@ pub fn lower_index_read_rest(ctx: &mut Ctx, env: &Env, e: &Expr, target: &Expr, 
             })
         }
         Some((Ref_ty( __bx75))) if matches!(&*__bx75, Struct_ty(_)) => {
-            let sname = match *__bx75 { Struct_ty(sname) => {  sname }, _ => panic!("box pattern"), };
+            let sname = match *__bx75 { Struct_ty(sname) => {  sname }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
             (match idx.edesc.clone() {
                 /* slabob P0-B: tuple-struct [.0] read is the positional
          field read; a non-literal or out-of-range index is
@@ -7631,7 +7631,7 @@ pub fn lower_index_read_rest(ctx: &mut Ctx, env: &Env, e: &Expr, target: &Expr, 
             })
         }
         Some((Mut_ref_ty( __bx76))) if matches!(&*__bx76, Struct_ty(_)) => {
-            let sname = match *__bx76 { Struct_ty(sname) => {  sname }, _ => panic!("box pattern"), };
+            let sname = match *__bx76 { Struct_ty(sname) => {  sname }, _ => crate::sla_error::panic_loc(format!("box pattern")), };
             (match idx.edesc.clone() {
                 /* slabob P0-B: tuple-struct [.0] read is the positional
          field read; a non-literal or out-of-range index is

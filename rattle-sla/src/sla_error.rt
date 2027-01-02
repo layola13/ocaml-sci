@@ -229,9 +229,74 @@ pub fn warn(span: Span, msg: impl AsRef<str> + Drop) {
     }
 }
 
+// Batch22 panic localization: a panic under --unproved traps
+// SIGILL and catch_unwind cannot recover it (Q1, probe-verified
+// batch17/22).  What CAN be recovered is where it died:
+//   - a phase + input-position registry, updated at phase
+//     boundaries (profile() below) and per declaration in the
+//     parser, so the last known stage and input file:line:col
+//     are always recorded before risky work runs;
+//   - a panic hook: probe-verified 2027-01-02 that set_hook
+//     fires for panic_any (payload readable, location None)
+//     but NOT for panic!/assert! (silent trap) and not for
+//     unwrap/expect (runtime prints "panicked: <msg>" itself).
+//     The hook prints phase + input position + payload and
+//     exits 2 -- strictly louder than SIGILL, and no recovery
+//     is broken because catch_unwind recovers nothing here.
+//   - panic_loc() below: frontend panic! sites convert to it
+//     (panic_any of the formatted message) so they reach the
+//     hook instead of trapping silently.  Interp/duck_db
+//     panic! sites keep their shape (user-program panic
+//     semantics, Q1 residual).
+static PHASE: Mutex<Option<String>> = Mutex::new(None);
+static POS: Mutex<(i64, i64)> = Mutex::new((0, 0));
+
+pub fn set_phase(phase: &str) {
+    *PHASE.lock() = Some(phase.to_string());
+}
+
+pub fn set_pos(line: i64, col: i64) {
+    *POS.lock() = (line, col);
+}
+
+pub fn set_span_pos(span: Span) {
+    set_pos(span.line, span.col);
+}
+
+pub fn panic_loc(msg: impl Into<String>) -> ! {
+    std::panic::panic_any(msg.into())
+}
+
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let phase = match &*PHASE.lock() {
+            Some(p) => p.clone(),
+            None => "<no phase recorded>".to_string(),
+        };
+        let file = current_filename();
+        let payload = if let Some(e) = info.payload().downcast_ref::<Error>() {
+            set_span_pos(e.span);
+            e.msg.clone()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else if let Some(s) = info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else {
+            "Box<dyn Any> (non-string payload)".to_string()
+        };
+        let (line, col) = *POS.lock();
+        eprintln!(
+            "rattle-sla: panic in phase {} at {}:{}:{}: {}",
+            phase, file, line, col, payload
+        );
+        std::process::exit(2);
+    }));
+}
+
 // Batch19 profile probe (env SLA_PROFILE=1): phase RSS to stderr.
 static PROFILE_T0: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 pub fn profile(phase: &str) {
+    set_phase(phase);
     if std::env::var("SLA_PROFILE").is_ok() {
         let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         let mut rss = "?".to_string();
@@ -290,8 +355,17 @@ pub fn install_mem_watchdog() {
                 && matches!(proc_kb("/proc/meminfo", "MemAvailable:"), Some(a) if a < 64 * 1024)
         };
         if fire {
+            let phase = match &*PHASE.lock() {
+                Some(p) => p.clone(),
+                None => "<no phase recorded>".to_string(),
+            };
+            let (line, col) = *POS.lock();
             eprintln!(
-                "rattle-sla: out of memory (RSS {}MiB{}); aborting loudly instead of dying silently -- reduce input size or raise SLA_MEM_LIMIT_MB / available RAM",
+                "rattle-sla: out of memory in phase {} at {}:{}:{} (RSS {}MiB{}); aborting loudly instead of dying silently -- reduce input size or raise SLA_MEM_LIMIT_MB / available RAM",
+                phase,
+                current_filename(),
+                line,
+                col,
                 rss_kb / 1024,
                 if limit_mb > 0 {
                     format!(", limit {}MiB", limit_mb)

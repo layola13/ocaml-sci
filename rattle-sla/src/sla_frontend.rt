@@ -66,6 +66,8 @@ pub fn compile_to_sa(
     decl_target: Target,
     src: &str,
 ) -> String {
+    sla_error::set_phase("compile_to_sa");
+    sla_error::set_pos(0, 0);
     sla_error::set_filename(match filename {
         Some(f) => f,
         None => "<input>",
@@ -97,6 +99,7 @@ pub fn compile_to_sa(
     };
     let rattle = is_rt || contains_needle(&src, "@rattle_compat");
     let whole = |_: ()| -> String {
+        sla_error::set_phase("expand_source");
         let prog = match filename {
             Some(f) if f != "<sla>" && f != "<test>" => {
                 crate::sla_import::expand_source(

@@ -810,7 +810,7 @@ pub fn rewrite_ty(__arg: Ty) -> Ty {
                         }
                     },
                     None => {
-                        panic!("assert false")
+                        crate::sla_error::panic_loc(format!("assert false"))
                     }
                 })
         },

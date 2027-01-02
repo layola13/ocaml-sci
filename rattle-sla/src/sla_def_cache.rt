@@ -208,11 +208,11 @@ pub fn int_of_string(s: &String) -> i64 {
     };
     match v {
         Ok(v) => if neg { -v } else { v },
-        Err(_) => panic!("Failure: int_of_string {:?}", s),
+        Err(_) => crate::sla_error::panic_loc(format!("Failure: int_of_string {:?}", s)),
     }
 }
 pub fn float_of_string(s: &String) -> f64 {
-    s.trim().parse::<f64>().unwrap_or_else(|_| panic!("Failure: float_of_string {:?}", s))
+    s.trim().parse::<f64>().unwrap_or_else(|_| crate::sla_error::panic_loc(format!("Failure: float_of_string {:?}", s)))
 }
 pub fn ocaml_try<T: Drop, F: FnOnce() -> T + Drop>(f: F) -> Result<T, OcamlExn> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
@@ -256,7 +256,7 @@ pub fn int_of_string_opt(s: &String) -> Option<i64> {
     match v { Ok(v) => Some(if neg { -v } else { v }), Err(_) => None }
 }
 pub fn ocaml_unknown<T: Drop>() -> T {
-    panic!("ocaml_unknown: unconverted construct")
+    crate::sla_error::panic_loc(format!("ocaml_unknown: unconverted construct"))
 }
 pub fn ocaml_lazy<T: Drop, F: FnOnce() -> T + 'static + Drop>(f: F) -> OcamlLazy<T> {
     Rc::new(RefCell::new(Some(Box::new(f))))
@@ -294,7 +294,7 @@ pub fn ocaml_input_line(f: &mut std::fs::File) -> String {
     let mut line = String::new();
     let mut reader = std::io::BufReader::new(f);
     match reader.read_line(&mut line) {
-        Ok(0) => panic!("End_of_file"),
+        Ok(0) => crate::sla_error::panic_loc(format!("End_of_file")),
         Ok(_) => {
             if line.ends_with('\n') {
                 line.pop();
@@ -304,7 +304,7 @@ pub fn ocaml_input_line(f: &mut std::fs::File) -> String {
             }
             line
         }
-        Err(e) => panic!("Sys_error: {}", e),
+        Err(e) => crate::sla_error::panic_loc(format!("Sys_error: {}", e)),
     }
 }
 pub fn ocaml_at_exit<F: FnOnce() + Drop>(f: F) {
@@ -466,7 +466,7 @@ pub fn list_nth_opt<T: Clone + Drop>(xs: &Vec<T>, i: i64) -> Option<T> {
 }
 pub fn list_combine<A: Clone + Drop, B: Clone + Drop>(a: &Vec<A>, b: &Vec<B>) -> Vec<(A, B)> {
     if a.len() != b.len() {
-        panic!("Invalid_argument: List.combine");
+        crate::sla_error::panic_loc(format!("Invalid_argument: List.combine"));
     }
     a.iter().cloned().zip(b.iter().cloned()).collect()
 }
@@ -488,7 +488,7 @@ pub fn list_hd<T: Clone + Drop>(xs: &Vec<T>) -> T {
 }
 pub fn list_tl<T: Clone + Drop>(xs: &Vec<T>) -> Vec<T> {
     if xs.is_empty() {
-        panic!("Failure: tl");
+        crate::sla_error::panic_loc(format!("Failure: tl"));
     }
     xs[1..].to_vec()
 }
@@ -502,7 +502,7 @@ pub fn string_sub(s: &String, start: i64, len: i64) -> String {
     let a = start as usize;
     let b = (start + len) as usize;
     if start < 0 || len < 0 || b > bytes.len() {
-        panic!("Invalid_argument: String.sub");
+        crate::sla_error::panic_loc(format!("Invalid_argument: String.sub"));
     }
     String::from_utf8_lossy(&bytes[a..b]).into_owned()
 }
@@ -691,16 +691,16 @@ pub fn filename_temp_file(prefix: &String, suffix: &String) -> String {
             return path.to_string_lossy().into_owned();
         }
     }
-    panic!("Sys_error: Filename.temp_file");
+    crate::sla_error::panic_loc(format!("Sys_error: Filename.temp_file"));
 }
 pub fn sys_remove(p: &String) {
     if let Err(e) = std::fs::remove_file(p) {
-        panic!("Sys_error: {}: {}", p, e);
+        crate::sla_error::panic_loc(format!("Sys_error: {}: {}", p, e));
     }
 }
 pub fn sys_rename(a: &String, b: &String) {
     if let Err(e) = std::fs::rename(a, b) {
-        panic!("Sys_error: {} -> {}: {}", a, b, e);
+        crate::sla_error::panic_loc(format!("Sys_error: {} -> {}: {}", a, b, e));
     }
 }
 pub fn sys_readdir(p: &String) -> Vec<String> {
@@ -709,7 +709,7 @@ pub fn sys_readdir(p: &String) -> Vec<String> {
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect(),
-        Err(e) => panic!("Sys_error: {}: {}", p, e),
+        Err(e) => crate::sla_error::panic_loc(format!("Sys_error: {}: {}", p, e)),
     }
 }
 pub fn unix_gettimeofday() -> f64 {
@@ -740,32 +740,32 @@ fn stat_of(md: std::fs::Metadata) -> UnixStat {
 pub fn unix_stat(p: &String) -> UnixStat {
     match std::fs::metadata(p) {
         Ok(md) => stat_of(md),
-        Err(e) => panic!("Unix_error ENOENT {}: {}", p, e),
+        Err(e) => crate::sla_error::panic_loc(format!("Unix_error ENOENT {}: {}", p, e)),
     }
 }
 pub fn unix_lstat(p: &String) -> UnixStat {
     match std::fs::symlink_metadata(p) {
         Ok(md) => stat_of(md),
-        Err(e) => panic!("Unix_error ENOENT {}: {}", p, e),
+        Err(e) => crate::sla_error::panic_loc(format!("Unix_error ENOENT {}: {}", p, e)),
     }
 }
 pub fn unix_mkdir(p: &String, _perm: i64) {
     if let Err(e) = std::fs::create_dir(p) {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
-            panic!("Unix_error EEXIST mkdir {}", p);
+            crate::sla_error::panic_loc(format!("Unix_error EEXIST mkdir {}", p));
         }
-        panic!("Unix_error mkdir {}: {}", p, e);
+        crate::sla_error::panic_loc(format!("Unix_error mkdir {}: {}", p, e));
     }
 }
 pub fn unix_rmdir(p: &String) {
     if let Err(e) = std::fs::remove_dir(p) {
-        panic!("Unix_error rmdir {}: {}", p, e);
+        crate::sla_error::panic_loc(format!("Unix_error rmdir {}: {}", p, e));
     }
 }
 pub fn unix_realpath(p: &String) -> String {
     match std::fs::canonicalize(p) {
         Ok(path) => path.to_string_lossy().into_owned(),
-        Err(e) => panic!("Unix_error realpath {}: {}", p, e),
+        Err(e) => crate::sla_error::panic_loc(format!("Unix_error realpath {}: {}", p, e)),
     }
 }
 pub fn unix_utimes(p: &String, _atime: f64, mtime: f64) {
@@ -804,7 +804,7 @@ pub fn unix_openfile(path: String, flags: Vec<UnixOpenFlag>, _perm: i64) -> std:
             }
         }
     }
-    opts.open(&path).unwrap_or_else(|e| panic!("Unix_error openfile {}: {}", path, e))
+    opts.open(&path).unwrap_or_else(|e| crate::sla_error::panic_loc(format!("Unix_error openfile {}: {}", path, e)))
 }
 pub fn unix_lockf(fd: &std::fs::File, cmd: i64, _len: i64) {
     // OCaml Unix.lockf: F_ULOCK=0, F_LOCK=1, F_TLOCK=2, F_TEST=3.
@@ -825,10 +825,10 @@ pub fn unix_lockf(fd: &std::fs::File, cmd: i64, _len: i64) {
     }
 }
 pub fn marshal_to_channel<W, T>(_w: &mut W, _v: &T) {
-    panic!("marshal_to_channel: OCaml Marshal format not reproduced")
+    crate::sla_error::panic_loc(format!("marshal_to_channel: OCaml Marshal format not reproduced"))
 }
 pub fn marshal_from_channel<R, T>(_r: &mut R) -> T {
-    panic!("marshal_from_channel: OCaml Marshal format not reproduced")
+    crate::sla_error::panic_loc(format!("marshal_from_channel: OCaml Marshal format not reproduced"))
 }
 
 // ---- Digest (MD5, RFC 1321) ----
@@ -839,7 +839,7 @@ pub fn digest_substring(s: &String, start: i64, len: i64) -> Vec<u8> {
     md5(string_sub(s, start, len).as_bytes())
 }
 pub fn digest_file(p: &String) -> Vec<u8> {
-    let data = std::fs::read(p).unwrap_or_else(|e| panic!("Sys_error: {}: {}", p, e));
+    let data = std::fs::read(p).unwrap_or_else(|e| crate::sla_error::panic_loc(format!("Sys_error: {}: {}", p, e)));
     md5(&data)
 }
 pub fn digest_to_hex(d: &Vec<u8>) -> String {
@@ -5657,7 +5657,7 @@ pub fn splice_source_changed_pp(preparsed: Option<Preparsed>, prev_out: &String,
                 OcamlExn::Failure(msg) => {
                     Err(FallbackReason::Parse_failed(msg))
                 },
-                    _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
+                    _ => { crate::sla_error::panic_loc(format!("unhandled OCaml exception: {:?}", __exc)) },
     } } /* Q1@3334 */
         },
     } {
@@ -5865,7 +5865,7 @@ pub fn splice_source_changed_pp(preparsed: Option<Preparsed>, prev_out: &String,
                                                 OcamlExn::Failure(msg) => {
                                                     Err(FallbackReason::Lower_failed(msg))
                                                 },
-                                                    _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
+                                                    _ => { crate::sla_error::panic_loc(format!("unhandled OCaml exception: {:?}", __exc)) },
     } } /* Q1@3494 */ {
                                                 err @ Err(_) => {
                                                     err
@@ -7165,7 +7165,7 @@ pub fn ensure_dir_p(dir: &String) -> () {
             OcamlExn::Unix_error(UnixErrorKind::EEXIST, _, _) => {
                 ()
             },
-                _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
+                _ => { crate::sla_error::panic_loc(format!("unhandled OCaml exception: {:?}", __exc)) },
     } } /* Q1@4448 */
     }
 }
@@ -7419,7 +7419,7 @@ pub fn with_defcache_lock<A: Drop, F: FnMut(()) -> A + Drop>(dir: &String, timeo
                                 acquire(fd, deadline, ())
                             }
                         },
-                            _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
+                            _ => { crate::sla_error::panic_loc(format!("unhandled OCaml exception: {:?}", __exc)) },
     } } /* Q1@4625 */
                 }
                 if !(acquire(&fd, deadline, ())) {
@@ -7840,7 +7840,7 @@ pub fn save_prev_pair(dir: &String, key: &String, source: &String, out: &String)
             match ocaml_try(|| { sys_remove(&tmp) }) { Ok(__v) => __v, Err(__exc) => match __exc {
                 _ => { () },
             } } /* Q1@4962 */;
-            panic!("{:?}", exn) /* Q1:raise@4963 */
+            crate::sla_error::panic_loc(format!("{:?}", exn)) /* Q1:raise@4963 */
         },
     } } /* Q1@4951 */;
     sys_rename(&tmp, &path);
@@ -7915,7 +7915,7 @@ pub fn load_prev_pair(dir: &String, key: &String) -> Result<PrevPair, FallbackRe
             exn => {
                 Err(FallbackReason::Prev_corrupt(format!("{:?}", exn)))
             },
-                _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
+                _ => { crate::sla_error::panic_loc(format!("unhandled OCaml exception: {:?}", __exc)) },
     } } /* Q1@4971 */
     }
 }
@@ -8511,7 +8511,7 @@ pub fn ensure_dir(dir: &String) -> () {
         OcamlExn::Unix_error(UnixErrorKind::EEXIST, _, _) => {
             ()
         },
-            _ => { panic!("unhandled OCaml exception: {:?}", __exc) },
+            _ => { crate::sla_error::panic_loc(format!("unhandled OCaml exception: {:?}", __exc)) },
     } } /* Q1@5477 */
 }
 
@@ -8541,7 +8541,7 @@ pub mod duck_store {
                 x
             },
             Err(e) => {
-                panic!("duck-db: {}", e)
+                crate::sla_error::panic_loc(format!("duck-db: {}", e))
             },
         }
     }
@@ -10187,7 +10187,7 @@ pub fn save_graph_manifest(cache_dir: &String, key: &String, root: &String, deps
             match ocaml_try(|| { sys_remove(&tmp) }) { Ok(__v) => __v, Err(__exc) => match __exc {
                 _ => { () },
             } } /* Q1@6654 */;
-            panic!("{:?}", exn) /* Q1:raise@6655 */
+            crate::sla_error::panic_loc(format!("{:?}", exn)) /* Q1:raise@6655 */
         },
     } } /* Q1@6645 */;
     sys_rename(&tmp, &path)

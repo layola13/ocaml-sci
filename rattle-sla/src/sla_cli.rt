@@ -62,7 +62,9 @@ use crate::sla_ast::*;
 pub struct Unsupported(pub String);
 
 pub fn unsupported(msg: String) -> ! {
-    std::panic::panic_any(Unsupported(msg))
+    // Batch22: was panic_any(Unsupported(msg)) -- see
+    // sla_const_eval::not_const.
+    crate::sla_error::panic_loc(format!("Unsupported: {}", msg))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

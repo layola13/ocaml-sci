@@ -117,9 +117,9 @@ fn read_file(path: &str) -> String {
     // NOTE-RS: byte-string sources that are not valid UTF-8 would need a
     // Vec<u8> pipeline end to end (lexer included).
     let bytes = std::fs::read(path)
-        .unwrap_or_else(|e| panic!("read_file {path}: {e}"));
+        .unwrap_or_else(|e| crate::sla_error::panic_loc(format!("read_file {path}: {e}")));
     String::from_utf8(bytes)
-        .unwrap_or_else(|e| panic!("read_file {path}: not valid UTF-8: {e}"))
+        .unwrap_or_else(|e| crate::sla_error::panic_loc(format!("read_file {path}: not valid UTF-8: {e}")))
 }
 
 fn file_exists(p: &str) -> bool {
