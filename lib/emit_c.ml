@@ -18323,6 +18323,57 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       | "sa_std_quic_buffer_free"
         when n >= 1 ->
           Some ([ "sa_cx_probe_free" ], false)
+      (* segment231 (user release 2026-12-31 18:30):
+         merged small families
+         sa_std_quic_buffer_len/
+         sa_std_quic_capabilities_json/
+         sa_std_quic_constants_json/
+         sa_std_read/
+         sa_std_tls_client_config_add_ca_file/
+         sa_std_tls_client_config_add_ca_memory/
+         sa_std_tls_client_config_free/
+         sa_std_tls_client_config_new/
+         sa_std_tls_client_config_set_insecure_no_verification/
+         sa_std_tls_client_config_set_server_name
+         (10 names, residual order after
+         sa_std_quic_buffer_free),
+         the segment164-230 residual shape (core
+         bodies with no extern_core
+         registration, fam_uncovered=1 each
+         off-corpus); 10 single-helper value
+         arms, no conditional
+         ref, no status (no real sa_fr),
+         arity guards mirror emit_core. *)
+      | "sa_std_quic_buffer_len"
+        when n >= 1 ->
+          Some ([ "sa_cx_probe_len" ], false)
+      | "sa_std_quic_capabilities_json"
+        when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false)
+      | "sa_std_quic_constants_json"
+        when n >= 1 ->
+          Some ([ "sa_cx_probe_const" ], false)
+      | "sa_std_read"
+        when n >= 4 ->
+          Some ([ "sa_cx_fs_std_read" ], false)
+      | "sa_std_tls_client_config_add_ca_file"
+        when n >= 3 ->
+          Some ([ "sa_cx_oc1_add_ca" ], false)
+      | "sa_std_tls_client_config_add_ca_memory"
+        when n >= 3 ->
+          Some ([ "sa_cx_oc1_add_ca" ], false)
+      | "sa_std_tls_client_config_free"
+        when n >= 1 ->
+          Some ([ "sa_cx_oc1_cfg_free" ], false)
+      | "sa_std_tls_client_config_new"
+        when n >= 1 ->
+          Some ([ "sa_cx_oc1_cfg_new" ], false)
+      | "sa_std_tls_client_config_set_insecure_no_verification"
+        when n >= 2 ->
+          Some ([ "sa_cx_oc1_set_flag" ], false)
+      | "sa_std_tls_client_config_set_server_name"
+        when n >= 3 ->
+          Some ([ "sa_cx_oc1_set_name" ], false)
       | _ -> None
     in
     match arm with
