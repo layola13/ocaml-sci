@@ -159,7 +159,7 @@ pub fn main_impl() -> u8 {
         }
         sa_base::__INTERN_1364 => do_build_cmd(&opts, &flags, &pos),
         sa_base::__INTERN_2309 => do_build_sla_cmd(&opts, &flags, &pos),
-        sa_base::__INTERN_1455 => do_build_js_cmd(&opts, &pos),
+        sa_base::__INTERN_1455 => do_build_js_cmd(&opts, &flags, &pos),
         sa_base::__INTERN_1211 => do_build_wasm_cmd(&opts, &pos),
         sa_base::__INTERN_1833 => do_build_c_cmd(&opts, &flags, &pos),
         sa_base::__INTERN_2367 | "emit-llvm" => do_build_ll_cmd(&pos),

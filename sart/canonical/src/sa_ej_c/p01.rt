@@ -768,7 +768,7 @@ pub fn ej_select_runtime(m: &syntax::Module) -> String {
     out
 }
 
-pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
+pub fn ej_emit_module(m: &syntax::Module, cjs: bool, lib: bool)
     -> Result<String, String> {
     // Layout: consts from 1024, 8-aligned; heap after +64 slack.
     let mut ctx = EjCtx {
@@ -929,7 +929,11 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     out.push_str(sa_base::__INTERN_2402);
     out.push_str("sa_init_consts();\nsa_init_argv();\n");
     let mut has_main = false;
-    if let Some(main_sig) = ej_find_sig(m, sa_base::__INTERN_1458) {
+    if lib {
+        // Library form: init only, export every defined
+        // function for host (per-frame) calls; no auto-run.
+        has_main = true;
+    } else if let Some(main_sig) = ej_find_sig(m, sa_base::__INTERN_1458) {
         if syntax::has_body(main_sig) {
             has_main = true;
             let mut margs: Vec<String> = Vec::new();
@@ -960,7 +964,28 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     // host args may be BigInt patterns or Numbers, the
     // result is converted back to a pattern (or pair).
     let main_wrap = "typeof sa_fn_main === \"function\" ? (...a) => { const r = sa_fn_main(...a.map(x => typeof x === \"bigint\" ? sa_dual(x & SA_MASK) : x)); return Array.isArray(r) ? [sa_big(r[0]), sa_big(r[1])] : sa_big(r); } : null";
-    if cjs {
+    if lib {
+        // Export all defined functions by SA name.
+        let mut li: usize = 0;
+        while li < m.sigs.len() {
+            let s = &m.sigs[li];
+            if syntax::has_body(s) {
+                let jsname = ej_fn_name(&s.fname);
+                let wrap = format!(
+                    "typeof {} === \"function\" ? (...a) => {{ const r = {}(...a.map(x => typeof x === \"bigint\" ? sa_dual(x & SA_MASK) : x)); return Array.isArray(r) ? [sa_big(r[0]), sa_big(r[1])] : sa_big(r); }} : null",
+                    jsname, jsname);
+                if cjs {
+                    out.push_str(&format!(
+                        "if (typeof module !== \"undefined\" && module.exports) module.exports.{} = {};\n",
+                        s.fname, wrap));
+                } else {
+                    out.push_str(&format!(
+                        "export const {} = {};\n", s.fname, wrap));
+                }
+            }
+            li += 1;
+        }
+    } else if cjs {
         out.push_str(&format!(
             "if (typeof module !== \"undefined\" && module.exports) module.exports = {{ main: {} }};\n",
             main_wrap));

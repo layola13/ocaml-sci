@@ -694,7 +694,7 @@ pub fn split_options(args: &Vec<String>) -> (Vec<String>, Vec<String>, Vec<Strin
         "--emit="];
     let flag_keys = ["--keep-sa", "--dump-sa", "--debug", "--keep-asm",
         sa_base::__INTERN_2109, sa_base::__INTERN_2348, sa_base::__INTERN_2265, "--cold", "--defcache",
-        "--no-sort", sa_base::__INTERN_2300, "--list", "--dump-ir"];
+        "--no-sort", sa_base::__INTERN_2300, "--list", "--dump-ir", "--lib"];
     let mut i: usize = 0;
     while i < args.len() {
         let a = &args[i];
