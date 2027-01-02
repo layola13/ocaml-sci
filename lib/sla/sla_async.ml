@@ -1370,6 +1370,39 @@ let match_payload_bindings ctx sv (pat : pattern) =
            ty)
     (List.mapi (fun i name -> (i, name)) names)
 
+(* shardBX: the value type of a map receiver, through the
+   deref shapes a [get]/[get_mut]/[remove] receiver rides:
+   a plain [Map_ty] (annotated [HashMap<K, V>]), the
+   qualified generic spelling, a borrow/Box/Rc/RefCell of
+   either, and a Mutex guard whose payload is the map
+   ([registry.lock().get(&id)] in sqrequest run_host).
+   [None] when the value type is not written down (the
+   legacy scalar encoding, an unresolved [HashMap::new()],
+   or a type variable in a generic template): the caller
+   keeps the unknown placeholder and the loud boundary
+   stands, exactly as before. *)
+let rec map_value_ty_of_ty = function
+  | Map_ty (_, _, valty) -> (
+      match !valty with
+      | Some v when not (ty_mentions_ty_var v) -> Some v
+      | _ -> None)
+  | Generic_ty
+      ( ( "HashMap" | "BTreeMap" | "std::collections::HashMap"
+        | "std::collections::BTreeMap" ),
+        [ _; v ] ) ->
+      if ty_mentions_ty_var v then None else Some v
+  | Ref_ty t | Mut_ref_ty t | Box_ty t | Rc_ty (_, t)
+  | Refcell_ty t ->
+      map_value_ty_of_ty t
+  | Struct_ty name
+    when String.length name > 10
+         && (String.sub name 0 10 = "__BtGuard_"
+             || String.sub name 0 10 = "__BtMutex_") -> (
+      match List.assoc_opt name !mutex_elem_registry with
+      | Some elem -> map_value_ty_of_ty elem
+      | None -> None)
+  | _ -> None
+
 (* Light type inference for cross-use hint values and
    tuple field classification. [None] is "not inferable
    here" (the [VOther i64] placeholder convention); it
@@ -1753,6 +1786,28 @@ let rec infer_ty ctx env (e : expr) : ty option =
           | _ -> None)
       | _ -> (
           match infer_ty ctx env recv with
+          | Some ty
+            when (mname = "get" || mname = "get_mut"
+                  || mname = "remove")
+                 && map_value_ty_of_ty ty <> None ->
+              (* shardBX: map [get]/[get_mut]/[remove] keep
+                 the written value type, so a binder over
+                 [registry.lock().get(&id).cloned()] binds
+                 [Arc<HostEntry>] and its [close_fn.lock()]
+                 still classifies as a guard; without this
+                 the binder fell to the [VOther i64]
+                 placeholder and mono rejected the
+                 [lock().as_mut()] scrutinee as uninferable
+                 (sq 13852).  Twin of the classification arm
+                 in [rw_expr] below. *)
+              let v = Option.get (map_value_ty_of_ty ty) in
+              Some
+                (Generic_ty
+                   ( "Option",
+                     [ (match mname with
+                        | "get" -> Ref_ty v
+                        | "get_mut" -> Mut_ref_ty v
+                        | _ -> v) ] ))
           | Some (Struct_ty tname | Enum_ty tname) -> (
               match Hashtbl.find_opt ctx.methods (tname, mname) with
               | Some info -> (
@@ -4673,6 +4728,22 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
           | _ ->
               let v =
                 match (rv, mname) with
+                | ( VOther ty,
+                    ("get" | "get_mut" | "remove") )
+                  when map_value_ty_of_ty ty <> None ->
+                    (* shardBX: classification twin of the
+                       [infer_ty] map arm above (a guard
+                       receiver arrives here already
+                       normalised to its payload place, so
+                       [rv] is the map type itself). *)
+                    let v = Option.get (map_value_ty_of_ty ty) in
+                    VOther
+                      (Generic_ty
+                         ( "Option",
+                           [ (match mname with
+                              | "get" -> Ref_ty v
+                              | "get_mut" -> Mut_ref_ty v
+                              | _ -> v) ] ))
                 | (VVecFut elem, "pop") -> VOptFut elem
                 | (VOptFut elem, "unwrap") -> VFut elem
                 | (VVecFut _, "len") -> VScalar (Prim Sa_types.U64)
