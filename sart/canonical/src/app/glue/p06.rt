@@ -647,12 +647,32 @@ pub fn do_build_c_cmd(opts: &Vec<String>, flags: &Vec<String>,
             Ok(v) => v != "0",
             Err(_) => false,
         };
+    // weak-state (weak33): per-TU static state vars become
+    // ELF weak so multi-unit links share one instance;
+    // default off, last explicit flag wins over env.
+    let mut weak_state = match std::env::var(
+        "SA_EMIT_C_WEAK_STATE") {
+        Ok(v) => v != "0",
+        Err(_) => false,
+    };
+    {
+        let mut wi = flags.len();
+        while wi > 0 {
+            wi -= 1;
+            if flags[wi] == "weak-state" {
+                weak_state = true; break;
+            }
+            if flags[wi] == "no-weak-state" {
+                weak_state = false; break;
+            }
+        }
+    }
     let (m, _gas) = load_and_verify(&path);
     let out = match opt_value(opts, "o") {
         Some(o) => o,
         None => replace_extension(&path, ".c"),
     };
-    match ec_emit_module(&m, shrink, provider) {
+    match ec_emit_module(&m, shrink, provider, weak_state) {
         Ok(text) => write_out(&out, &text),
         Err(msg) => {
             eprintln!("error: build-c: {}", msg);

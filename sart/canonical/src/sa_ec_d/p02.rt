@@ -1405,8 +1405,43 @@ fn ec_chunk_defs(chunk: &str) -> Vec<String> {
     defs
 }
 
+// ruili-sart weak33: line-level static-var -> weak
+// rewrite (segment32 validated rule, weak_vars.py).
+// Top-level `static <var>` lines (no '(' before the
+// first '=', sa_ token present) become weak so every
+// TU's state table merges to one process instance;
+// static functions stay per-TU.
+pub fn ec_weak_state_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (line, tail) = match rest.find('\n') {
+            Some(n) => (&rest[..n + 1], &rest[n + 1..]),
+            None => (rest, ""),
+        };
+        let mut weak = false;
+        if line.starts_with("static ") {
+            let head = match line.find('=') {
+                Some(e) => &line[..e],
+                None => line,
+            };
+            if !head.contains('(') && line.contains("sa_") {
+                weak = true;
+            }
+        }
+        if weak {
+            out.push_str("__attribute__((weak)) ");
+            out.push_str(&line[7..]);
+        } else {
+            out.push_str(line);
+        }
+        rest = tail;
+    }
+    out
+}
+
 pub fn ec_emit_module(m: &syntax::Module, shrink: bool,
-                      provider: bool)
+                      provider: bool, weak_state: bool)
     -> Result<String, String> {
     // ruili-sart diff26: C symbol collision check, OCaml
     // emit_c emitted_symbols calibre (always-emitted prelude
@@ -1830,6 +1865,9 @@ static int _getpid(void) { return getpid(); }\n\
         ci += 1;
     }
     out.push_str(&rest);
+    if weak_state {
+        out = ec_weak_state_text(&out);
+    }
     Ok(out)
 }
 

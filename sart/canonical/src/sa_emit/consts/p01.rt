@@ -703,7 +703,7 @@ commands:
   init [path]                              scaffold an SLA project
   lint <file-or-dir>... [--strict] [--max-lines <N>]
   build-wasm <file.sa> [-o out.wasm]       WebAssembly binary
-  build-c <file.sa> [-o out.c] [--shrink[=0|1]] [--constpool[=0|1]]  C99 source (shrink+constpool on by default; =0 escapes)
+  build-c <file.sa> [-o out.c] [--shrink[=0|1]] [--constpool[=0|1]] [--weak-state[=0|1]]  C99 source (shrink+constpool on by default; =0 escapes; weak-state off by default)
   test <file.sa> [--list] [--filter SUB]   run @test functions
   layout --name N --fields a:u32,b:f64     struct layout as #def dict
   explain <code-or-name>                    explain a trap code
