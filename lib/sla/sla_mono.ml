@@ -10887,6 +10887,52 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
            ( "__sla_fstat",
              [ rewrite_expr ctx subst env ~expected:None fd;
                rewrite_expr ctx subst env ~expected:None buf' ] ))
+  | Call ("__rt2sa_str_to_string", [ arg ])
+    when Sla_error.is_rattle_compat ()
+         && (match
+               try infer_ty ctx subst env arg with _ -> None
+             with
+             | Some t ->
+                 let rec strip = function
+                   | Ref_ty t | Mut_ref_ty t -> strip t
+                   | Prim p ->
+                       p <> Sa_types.Ptr && p <> Sa_types.Void
+                       && p <> Sa_types.V128
+                       && p <> Sa_types.Blob_handle
+                       (* [char] and [u32] share [Prim U32] and
+                          an unannotated binder carries no
+                          char marker, so [format] would print
+                          a char binder as its codepoint;
+                          keep U32 loud until char-ness is
+                          modelled in the type. *)
+                       && p <> Sa_types.U32
+                   | _ -> false
+                 in
+                 strip t
+             | None -> false) ->
+      (* shardCF: the translator rewrites [recv.to_string()]
+         to [__rt2sa_str_to_string(&(recv))] whenever it
+         cannot classify the receiver (a closure binder
+         like [|a| a.to_string()] over [arcs.iter()], sq
+         oid_string).  Where mono knows the receiver is a
+         primitive, Rust [to_string] is Display, i.e. the
+         same [format!("{}", recv)] the translator emits
+         for a receiver it can classify as prim; the
+         [&str] helper would reject the prim argument
+         loudly.  String/[&str] arguments ([Prim Ptr])
+         keep the helper call, as do struct/enum
+         receivers (a Display [to_string] the translator
+         captured stays loud, never approximated). *)
+      let inner =
+        match arg.edesc with
+        | Ref inner | Ref_mut inner | Borrow inner -> inner
+        | _ -> arg
+      in
+      mk
+        (Call
+           ( "format",
+             [ { edesc = String_lit "{}"; espan = e.espan };
+               rewrite_expr ctx subst env ~expected:None inner ] ))
   | Call (name, args)
     when Sla_error.is_rattle_compat ()
          && String.length name > 8
