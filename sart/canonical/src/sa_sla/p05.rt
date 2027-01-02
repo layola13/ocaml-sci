@@ -158,6 +158,39 @@ use std::collections::HashMap;
                 self.terminated = true; let mut o = val(String::new(), TY_VOID); o.owned = false;
                 return o;
             }
+            if name == "std_process_exit"
+                && !self.sig_idx.contains_key(name)
+                && !self.gen_idx.contains_key(name) {
+                // std::process::exit(code): never returns, the
+                // process ends with this status (kernel keeps
+                // the low 8 bits). SA has no exit instruction
+                // and panic(code) exits 128+(code&127), so this
+                // lowers to the existing runtime extern
+                // sa_sys_exit (ASM exit_group, interp Flow::Exit,
+                // C exit(), JS sa_dsys_exit) -- not a stub.
+                if node.kids.len() != 1 {
+                    self.fail(nd, String::from(
+                        "std_process_exit expects one argument"));
+                }
+                let v = if node.kids.is_empty() {
+                    let r = self.fresh(); self.emit(&format!("{} = add 0, 0", r));
+                    val(r, TY_I64)
+                } else {
+                    let v0 = self.gen_expr(node.kids[0]);
+                    self.coerce(nd, v0, TY_I64, "")
+                };
+                self.need_exit = true;
+                self.emit(&format!("call @sa_sys_exit({})", v.reg));
+                // never returns; close the dead block like panic
+                self.terminated = true; self.release_val(&v); self.release_all_slots();
+                if self.ret_ty == TY_VOID {
+                    self.emit(sa_base::__INTERN_715);
+                } else {
+                    self.emit(sa_base::__INTERN_1214);
+                }
+                self.terminated = true; let mut o = val(String::new(), TY_VOID); o.owned = false;
+                return o;
+            }
             if name == sa_base::__INTERN_2210 {
                 return self.gen_len_call(nd, node);
             }

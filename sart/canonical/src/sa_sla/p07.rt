@@ -44,7 +44,8 @@ use std::collections::HashMap;
             trait_methods: HashMap::new(),
             traits: HashMap::new(), impl_nodes: Vec::new(),
             hash_sites: 0, need_dbg: false, need_f64: false,
-            need_noop: false, assoc_bound: Vec::new(),
+            need_noop: false, need_exit: false,
+            assoc_bound: Vec::new(),
         };
         // collect declarations
         let mut test_no: i64 = 0;
@@ -325,6 +326,9 @@ use std::collections::HashMap;
             "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n");
         if lo.need_f64 {
             head.push_str("@extern sa_fmt_f64_shortest_into(v: f64, &buf: ptr, cap: u64, &len: ptr) -> void\n");
+        }
+        if lo.need_exit {
+            head.push_str("@extern sa_sys_exit(code: i64) -> void\n");
         }
         let mut ei: usize = 0;
         while ei < lo.sigs.len() {

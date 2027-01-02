@@ -275,6 +275,7 @@ use std::collections::HashMap;
         pub need_dbg: bool,
         pub need_f64: bool,
         pub need_noop: bool,
+        pub need_exit: bool,
         pub assoc_bound: Vec<String>,
     }
     impl Lower {
