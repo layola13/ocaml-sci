@@ -245,10 +245,31 @@ function sys_argv(i) {\n\
   return sa_argv_ptrs[k];\n\
 }\n\
 function sa_init_argv() {\n\
-  const argv = (typeof process !== \"undefined\" && process.argv) ? process.argv.slice(1) : [];\n\
-  const enc = new TextEncoder();\n\
-  for (const a of argv) {\n\
-    const b = enc.encode(a);\n\
+  // port2: raw argv bytes from /proc/self/cmdline (js256);\n\
+  // process.argv is Unicode-decoded lossily and counts\n\
+  // empty arguments. First entry is the node binary;\n\
+  // sys_argv(0) is the script. Empty entries filtered.\n\
+  let entries = null;\n\
+  try {\n\
+    const fs = typeof process !== \"undefined\" && process.getBuiltinModule ? process.getBuiltinModule(\"node:fs\") : null;\n\
+    if (fs) {\n\
+      const raw = fs.readFileSync(\"/proc/self/cmdline\");\n\
+      entries = [];\n\
+      let start = 0;\n\
+      for (let i = 0; i <= raw.length; i++) {\n\
+        if (i === raw.length || raw[i] === 0) {\n\
+          if (i > start) entries.push(new Uint8Array(raw.subarray(start, i)));\n\
+          start = i + 1;\n\
+        }\n\
+      }\n\
+      entries = entries.slice(1);\n\
+    }\n\
+  } catch (e) { entries = null; }\n\
+  if (entries === null) {\n\
+    const enc = new TextEncoder();\n\
+    entries = (typeof process !== \"undefined\" && process.argv) ? process.argv.slice(1).filter((a) => a !== \"\").map((a) => enc.encode(a)) : [];\n\
+  }\n\
+  for (const b of entries) {\n\
     const p = sa_alloc(BigInt(b.length + 1));\n\
     sa_mem.set(b, Number(p));\n\
     sa_argv_ptrs.push(p);\n\

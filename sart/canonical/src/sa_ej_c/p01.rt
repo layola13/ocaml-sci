@@ -919,6 +919,982 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
              sa_x_def([\"sa_std_fs_canonicalize\"], (a) => { const out = Number(a[2] & SA_MASK); if (!sa_out_ok(out, 8)) return 1n; sa_dv.setBigUint64(out, 0n, true); const pb = sa_bytes_at(a[0], a[1]); if (pb === null) return 1n; const fs = sa_node_fs(); if (!fs) return 6n; const realpath = fs.realpathSync.native || fs.realpathSync; const rootsEnv = typeof process !== \"undefined\" ? process.env.SA_FS_ROOT : undefined; if (!rootsEnv) { let canon; try { canon = realpath(Buffer.from(pb), { encoding: \"buffer\" }); } catch (e) { canon = Buffer.from(pb); } sa_dv.setBigUint64(out, sa_desc_text(canon), true); return 0n; } let canon; try { canon = realpath(Buffer.from(pb), { encoding: \"buffer\" }); } catch (e) { return sa_fs_err(e); } const allowed = rootsEnv.split(\":\").filter((r) => r.length > 0).some((root) => { let r; try { r = realpath(root, { encoding: \"buffer\" }); } catch (e) { return false; } if (canon.length < r.length) return false; for (let i = 0; i < r.length; i++) if (canon[i] !== r[i]) return false; return canon.length === r.length || (r.length === 1 && r[0] === 47) || canon[r.length] === 47; }); if (!allowed) { if (typeof sa_x_errno !== \"undefined\") sa_x_errno = 13n; return 4n; } sa_dv.setBigUint64(out, sa_desc_text(canon), true); return 0n; });\n\
              sa_x_def([\"sa_std_fs_read_link\"], (a) => { const out = Number(a[2] & SA_MASK); if (!sa_out_ok(out, 8)) return 1n; sa_dv.setBigUint64(out, 0n, true); const pb = sa_bytes_at(a[0], a[1]); if (pb === null) return 1n; const fs = sa_node_fs(); if (!fs) return 6n; try { const target = fs.readlinkSync(Buffer.from(pb), { encoding: \"buffer\" }); sa_dv.setBigUint64(out, sa_desc_text(target), true); return 0n; } catch (e) { return sa_fs_err(e); } });\n\
              sa_x_def([\"sa_fs_rename\"], (a) => { const fb = sa_bytes_at(a[0], a[1]); const tb = sa_bytes_at(a[2], a[3]); if (fb === null || tb === null) return 1n; const fs = sa_node_fs(); if (!fs) return 6n; try { fs.renameSync(Buffer.from(fb), Buffer.from(tb)); return 0n; } catch (e) { return sa_fs_err(e); } });\n");
+        // port2 (sunny-sart-js): negative-length family
+        // errors + raw bytes; see port2-audit/LEDGER.md.
+        out.push_str(
+            "             // port2 (sunny-sart-js): negative length/capacity family\n\
+             // errors (OCaml emit_js js170-js189) + raw bytes\n\
+             // (js232-js257). Last definition wins over shard stubs;\n\
+             // stub surfaces get a guard wrapper only: negative length\n\
+             // answers the family error, anything else stays the loud\n\
+             // unimplemented-extern stub.\n\
+             function sa_s64n(x) { return Number(BigInt.asIntN(64, x)); }\n\
+             function sa_loud_stub(nm) { sa_write_err(\"sa: unimplemented extern \" + nm + \" (stub; link the sa_std runtime to override)\\n\"); sa_exit(1); }\n\
+             function sa_neg_guard(nm, idxs, err, zero) {\n\
+               const prev = SA_X_FNS[nm];\n\
+               SA_X_FNS[nm] = (a) => {\n\
+                 for (const idx of idxs) {\n\
+                   if (a[idx] !== undefined && BigInt.asIntN(64, a[idx]) < 0n) {\n\
+                     if (zero !== undefined && a[zero] !== undefined && sa_out_ok(a[zero], 4))\n\
+                       sa_dv.setUint32(Number(a[zero] & SA_MASK), 0, true);\n\
+                     return BigInt(err) & SA_MASK;\n\
+                   }\n\
+                 }\n\
+                 if (prev) return prev(a);\n\
+                 sa_loud_stub(nm);\n\
+               };\n\
+             }\n\
+             for (const [nm, idxs, err, zero] of [\n\
+               [\"sa_io_read\", [2], 6], [\"sa_io_read_exact\", [2], 6],\n\
+               [\"sa_io_read_line\", [1], 6], [\"sa_io_write\", [2], 6],\n\
+               [\"sa_io_write_all\", [2], 6], [\"sa_io_writev_all\", [1], 2],\n\
+               [\"sa_io_writev_pairs\", [1], 6],\n\
+               [\"sa_md5\", [1], 1], [\"sa_sha1\", [1], 1],\n\
+               [\"sa_sha256\", [1], 1], [\"sa_sha384\", [1], 1],\n\
+               [\"sa_sha512\", [1], 1],\n\
+               [\"sa_hmac_sha1\", [1, 3], 1], [\"sa_hmac_sha256\", [1, 3], 1],\n\
+               [\"sa_hmac_sha512\", [1, 3], 1],\n\
+               [\"sa_hmac_sha1_hex\", [1, 3, 5], 1],\n\
+               [\"sa_hmac_sha256_hex\", [1, 3, 5], 1],\n\
+               [\"sa_pbkdf2_hmac_sha256\", [1, 3, 6], 1],\n\
+               [\"sa_hkdf_sha256\", [1, 3, 5, 7], 1],\n\
+               [\"sa_crypto_timing_safe_equal\", [1, 3], 1, 4],\n\
+               [\"sa_aes_gcm_encrypt\", [1, 4, 6], 1],\n\
+               [\"sa_aes_gcm_decrypt\", [1, 4, 6], 1],\n\
+               [\"sa_bcrypt_hash\", [1], 1],\n\
+               [\"sa_bcrypt_verify\", [1, 3], 1, 4],\n\
+               [\"sa_base64url_encode\", [1, 3], 1],\n\
+               [\"sa_base64url_decode\", [1, 3], 1],\n\
+               [\"sa_str_is_ascii\", [1], 0],\n\
+               [\"sa_str_eq_ignore_ascii_case\", [1, 3], 0],\n\
+               [\"sa_str_utf8_validate\", [1], 1],\n\
+               [\"sa_str_utf8_char_count\", [1], 0],\n\
+               [\"sa_str_utf8_char_at\", [1], 3],\n\
+               [\"sa_str_utf8_char_at_byte\", [1], 3],\n\
+               [\"sa_str_utf8_lossy_next\", [1], 1],\n\
+               [\"sa_str_utf8_char_range_at\", [1], 3],\n\
+               [\"sa_str_trim_ascii_start_index\", [1], 0],\n\
+               [\"sa_str_trim_ascii_end_len\", [1], 0],\n\
+               [\"sa_string_concat\", [1, 3], 0],\n\
+               [\"sa_string_from_bytes\", [1], 0],\n\
+               [\"sa_string_code_point_at\", [1], -1],\n\
+               [\"sa_string_index_of\", [1, 3], -1],\n\
+               [\"sa_string_index_of_fold\", [1, 3], -1],\n\
+               [\"sa_string_index_rel\", [1, 3], -1],\n\
+               [\"sa_string_last_index_of\", [1, 3], -1],\n\
+               [\"sa_string_last_byte\", [1], -1],\n\
+               [\"sa_string_index_byte\", [1], -1],\n\
+               [\"sa_string_starts_with\", [1, 3], 0],\n\
+               [\"sa_string_ends_with\", [1, 3], 0],\n\
+               [\"sa_string_to_lower_ascii\", [1], 0],\n\
+               [\"sa_string_to_upper_ascii\", [1], 0],\n\
+               [\"sa_string_repeat\", [1], 0],\n\
+               [\"sa_string_pad_start\", [1, 4], 0],\n\
+               [\"sa_string_pad_end\", [1, 4], 0],\n\
+               [\"sa_string_replace\", [1, 3, 5], 0],\n\
+               [\"sa_std_compress_encode\", [2], 1],\n\
+               [\"sa_std_compress_decode\", [2], 1],\n\
+               [\"sa_deno_btoa\", [1], 0], [\"sa_deno_atob\", [1], 0],\n\
+               [\"sa_json_parse\", [1], 0],\n\
+               [\"sa_json_stream_new\", [1], 0],\n\
+               [\"sa_json_scanner_feed\", [2], 1],\n\
+               [\"sa_json_object_get\", [2], 1],\n\
+               [\"sa_json_object_get_string\", [2], 1],\n\
+               [\"sa_json_object_get_bool\", [2], 1],\n\
+               [\"sa_json_object_get_i64\", [2], 1],\n\
+               [\"sa_json_object_get_f64\", [2], 1],\n\
+               [\"sa_json_object_remove\", [2], 1],\n\
+               [\"sa_json_object_set_string\", [2, 4], 1],\n\
+               [\"sa_json_object_set_i64\", [2], 1],\n\
+               [\"sa_json_object_set_f64\", [2], 1],\n\
+               [\"sa_json_object_set_bool\", [2], 1],\n\
+               [\"sa_json_object_set_node\", [2], 1],\n\
+               [\"sa_json_array_push_string\", [2], 1],\n\
+               [\"sa_json_writer_field_string\", [2, 4], 1],\n\
+               [\"sa_json_writer_field_i64\", [2], 1],\n\
+               [\"sa_json_writer_field_f64\", [2], 1],\n\
+               [\"sa_json_writer_field_bool\", [2], 1],\n\
+               [\"sa_json_writer_field_null\", [2], 1],\n\
+               [\"sa_json_writer_field_node\", [2], 1],\n\
+               [\"sa_json_writer_write_string\", [2], 1],\n\
+               [\"sa_json_writer_object_field\", [2], 1],\n\
+               [\"sa_regex_compile\", [1], 0],\n\
+               [\"sa_regex_match\", [2], 0],\n\
+               [\"sa_regex_match_all\", [2], 0],\n\
+               [\"sa_regex_split\", [2], 0],\n\
+               [\"sa_regex_replace\", [2, 4], 0],\n\
+               [\"sa_regex_replace_all\", [2, 4], 0],\n\
+               [\"sa_fmt_bytes\", [1], 0],\n\
+               [\"sa_fmt_bytes_into\", [1, 3], 1],\n\
+               [\"sa_fmt_i64_into\", [2], 1], [\"sa_fmt_u64_into\", [2], 1],\n\
+               [\"sa_fmt_bool_into\", [2], 1],\n\
+               [\"sa_fmt_f64_into\", [3], 1],\n\
+               [\"sa_fmt_f64_shortest_into\", [2], 1],\n\
+               [\"sa_fmt_buffer_write_to\", [2], 1],\n\
+               [\"sa_cookie_new\", [1, 3], 0],\n\
+               [\"sa_cookie_parse_set_cookie\", [1], 0],\n\
+               [\"sa_cookie_domain_match\", [1, 3], 1],\n\
+               [\"sa_cookie_path_match\", [1, 3], 1],\n\
+               [\"sa_cookie_header_pair_count\", [1], 1],\n\
+               [\"sa_cookie_header_pair_at\", [1], 0],\n\
+               [\"sa_cookie_set_domain\", [2], 1],\n\
+               [\"sa_cookie_set_path\", [2], 1],\n\
+               [\"sa_cookie_jar_store\", [2, 4], 1],\n\
+               [\"sa_cookie_jar_store_response\", [2, 4], 1],\n\
+               [\"sa_cookie_jar_header\", [2], 1],\n\
+               [\"sa_cookie_jar_request_header\", [2], 1],\n\
+               [\"sa_time_parse_iso\", [1], 1],\n\
+               [\"sa_bytes_buffer_append\", [2], 1],\n\
+             ]) sa_neg_guard(nm, idxs, err, zero);\n\
+             // writev entry lengths: negative entry answers 6 (js172).\n\
+             for (const nm of [\"sa_io_writev_pairs\", \"sa_io_writev_all\"]) {\n\
+               const prev = SA_X_FNS[nm];\n\
+               SA_X_FNS[nm] = (a) => {\n\
+                 const count = a[1] === undefined ? 0 : sa_s64n(a[1]);\n\
+                 if (count > 0 && count <= 1048576 && sa_out_ok(a[0], count * 16)) {\n\
+                   const base = Number(a[0] & SA_MASK);\n\
+                   for (let i = 0; i < count; i++) {\n\
+                     if (sa_dv.getBigInt64(base + i * 16 + 8, true) < 0n) return 6n;\n\
+                   }\n\
+                 }\n\
+                 return prev(a);\n\
+               };\n\
+             }\n\
+             // fs file read/write negative cap/len answers 6 (js173);\n\
+             // base std read answered 1, write silently wrote nothing.\n\
+             for (const [nm, idx] of [[\"sa_std_fs_file_read\", 2],\n\
+                 [\"sa_std_fs_file_read_at\", 3],\n\
+                 [\"sa_fs_file_read\", 2], [\"sa_fs_file_read_exact\", 2],\n\
+                 [\"sa_std_fs_file_write\", 2], [\"sa_fs_file_write\", 2],\n\
+                 [\"sa_fs_file_write_all\", 2],\n\
+                 [\"sa_std_fs_file_write_at\", 3],\n\
+                 [\"sa_std_fs_file_write_all_at\", 3]]) {\n\
+               const prev = SA_X_FNS[nm];\n\
+               SA_X_FNS[nm] = (a) => {\n\
+                 if (a[idx] !== undefined && BigInt.asIntN(64, a[idx]) < 0n)\n\
+                   return 6n;\n\
+                 if (prev) return prev(a);\n\
+                 sa_loud_stub(nm);\n\
+               };\n\
+             }\n\
+             // unicode normalize: no error channel, negative length\n\
+             // panics 1402 (js183).\n\
+             {\n\
+               const prev = SA_X_FNS[\"sa_unicode_normalize\"];\n\
+               SA_X_FNS[\"sa_unicode_normalize\"] = (a) => {\n\
+                 if (a[1] !== undefined && BigInt.asIntN(64, a[1]) < 0n)\n\
+                   sa_panic_user(1402n, \"sa_unicode_normalize: invalid length\");\n\
+                 if (prev) return prev(a);\n\
+                 sa_loud_stub(\"sa_unicode_normalize\");\n\
+               };\n\
+             }\n\
+             // ---- raw env (js232-js234, js245-js246, js250, js256) ----\n\
+             function sa_latin1(b) {\n\
+               let s = \"\";\n\
+               for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);\n\
+               return s;\n\
+             }\n\
+             function sa_unlatin1(s) {\n\
+               const b = new Uint8Array(s.length);\n\
+               for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255;\n\
+               return b;\n\
+             }\n\
+             function sa_env_key_raw(ptr, len) {\n\
+               const b = sa_bytes_at(ptr, len);\n\
+               if (b === null || b.length === 0 || b.includes(0) || b.includes(61))\n\
+                 return null;\n\
+               return sa_latin1(b);\n\
+             }\n\
+             let sa_environ_cache;\n\
+             function sa_environ_entries() {\n\
+               if (sa_environ_cache !== undefined) return sa_environ_cache;\n\
+               sa_environ_cache = null;\n\
+               try {\n\
+                 const fs = sa_node_fs();\n\
+                 if (fs) {\n\
+                   const raw = fs.readFileSync(\"/proc/self/environ\");\n\
+                   const entries = [];\n\
+                   let start = 0;\n\
+                   for (let i = 0; i <= raw.length; i++) {\n\
+                     if (i === raw.length || raw[i] === 0) {\n\
+                       if (i > start) {\n\
+                         const seg = raw.subarray(start, i);\n\
+                         const eq = seg.indexOf(61);\n\
+                         if (eq > 0)\n\
+                           entries.push([sa_latin1(seg.subarray(0, eq)),\n\
+                             new Uint8Array(seg.subarray(eq + 1))]);\n\
+                       }\n\
+                       start = i + 1;\n\
+                     }\n\
+                   }\n\
+                   sa_environ_cache = entries;\n\
+                 }\n\
+               } catch (e) {}\n\
+               return sa_environ_cache;\n\
+             }\n\
+             function sa_env_lookup_raw(key, baseOnly) {\n\
+               if (!baseOnly && sa_env_overrides.has(key))\n\
+                 return sa_env_overrides.get(key);\n\
+               const entries = sa_environ_entries();\n\
+               if (entries) {\n\
+                 for (const [k, v] of entries) if (k === key) return v;\n\
+                 return null;\n\
+               }\n\
+               if (typeof process !== \"undefined\" && process.env) {\n\
+                 const ukey = new TextDecoder().decode(sa_unlatin1(key));\n\
+                 const v = process.env[ukey];\n\
+                 if (v !== undefined) return new TextEncoder().encode(v);\n\
+               }\n\
+               return null;\n\
+             }\n\
+             sa_x_def([\"sa_env_set_var\"], (a) => {\n\
+               const k = sa_env_key_raw(a[0], a[1]);\n\
+               if (k === null) return 1n;\n\
+               const v = sa_bytes_at(a[2], a[3]);\n\
+               if (v === null) return 1n;\n\
+               sa_env_overrides.set(k, v);\n\
+               return 0n;\n\
+             });\n\
+             sa_x_def([\"sa_env_remove_var\"], (a) => {\n\
+               const k = sa_env_key_raw(a[0], a[1]);\n\
+               if (k === null) return 1n;\n\
+               sa_env_overrides.set(k, null);\n\
+               return 0n;\n\
+             });\n\
+             SA_X_FNS[\"sa_env_get\"] = (a) => {\n\
+               const k = sa_env_key_raw(a[0], a[1]);\n\
+               if (k === null) return 0n;\n\
+               const v = sa_env_lookup_raw(k, false);\n\
+               return v === null ? 0n : sa_desc_text(v);\n\
+             };\n\
+             sa_x_def([\"sa_env_has\"], (a) => {\n\
+               const k = sa_env_key_raw(a[0], a[1]);\n\
+               if (k === null) return 1n;\n\
+               return sa_env_lookup_raw(k, false) === null ? 3n : 0n;\n\
+             });\n\
+             sa_x_def([\"sa_env_home_dir\"], () => {\n\
+               const v = sa_env_lookup_raw(\"HOME\", false);\n\
+               return v === null ? 0n : sa_desc_text(v);\n\
+             });\n\
+             sa_x_def([\"sa_env_temp_dir\"], () => {\n\
+               for (const k of [\"TMPDIR\", \"TMP\", \"TEMP\"]) {\n\
+                 const v = sa_env_lookup_raw(k, false);\n\
+                 if (v !== null && v.length > 0) return sa_desc_text(v);\n\
+               }\n\
+               return sa_desc_text(\"/tmp\");\n\
+             });\n\
+             function sa_xdg_home(key, subdir) {\n\
+               const v = sa_env_lookup_raw(key, false);\n\
+               if (v !== null && v.length > 0) return sa_desc_text(v);\n\
+               const home = sa_env_lookup_raw(\"HOME\", false);\n\
+               if (home === null) return 0n;\n\
+               const hb = home.length === 0 ? new Uint8Array([47]) : home;\n\
+               const sep = hb[hb.length - 1] === 47 ? \"\" : \"/\";\n\
+               return sa_desc_text(sa_latin1(hb) === \"\" ? subdir\n\
+                 : (() => { const enc = new TextEncoder().encode(sep + subdir);\n\
+                     const out = new Uint8Array(hb.length + enc.length);\n\
+                     out.set(hb); out.set(enc, hb.length); return out; })());\n\
+             }\n\
+             function sa_xdg_dirs(key, dflt) {\n\
+               const v = sa_env_lookup_raw(key, false);\n\
+               return sa_desc_text(v !== null && v.length > 0 ? v : dflt);\n\
+             }\n\
+             sa_x_def([\"sa_env_xdg_data_home_dir\"],\n\
+               () => sa_xdg_home(\"XDG_DATA_HOME\", \".local/share\"));\n\
+             sa_x_def([\"sa_env_xdg_config_home_dir\"],\n\
+               () => sa_xdg_home(\"XDG_CONFIG_HOME\", \".config\"));\n\
+             sa_x_def([\"sa_env_xdg_state_home_dir\"],\n\
+               () => sa_xdg_home(\"XDG_STATE_HOME\", \".local/state\"));\n\
+             sa_x_def([\"sa_env_xdg_cache_home_dir\"],\n\
+               () => sa_xdg_home(\"XDG_CACHE_HOME\", \".cache\"));\n\
+             sa_x_def([\"sa_env_xdg_data_dirs\"],\n\
+               () => sa_xdg_dirs(\"XDG_DATA_DIRS\", \"/usr/local/share/:/usr/share/\"));\n\
+             sa_x_def([\"sa_env_xdg_config_dirs\"],\n\
+               () => sa_xdg_dirs(\"XDG_CONFIG_DIRS\", \"/etc/xdg\"));\n\
+             function sa_json_escape_bytes(seg, out) {\n\
+               out.push(34);\n\
+               for (const c of seg) {\n\
+                 if (c === 34) out.push(92, 34);\n\
+                 else if (c === 92) out.push(92, 92);\n\
+                 else if (c === 10) out.push(92, 110);\n\
+                 else if (c === 13) out.push(92, 114);\n\
+                 else if (c === 9) out.push(92, 116);\n\
+                 else if (c < 32) {\n\
+                   const h = c.toString(16).padStart(4, \"0\");\n\
+                   out.push(92, 117);\n\
+                   for (let i = 0; i < 4; i++) out.push(h.charCodeAt(i));\n\
+                 } else out.push(c);\n\
+               }\n\
+               out.push(34);\n\
+             }\n\
+             function sa_cmdline_entries() {\n\
+               try {\n\
+                 const fs = sa_node_fs();\n\
+                 if (fs) {\n\
+                   const raw = fs.readFileSync(\"/proc/self/cmdline\");\n\
+                   const out = [];\n\
+                   let start = 0;\n\
+                   for (let i = 0; i <= raw.length; i++) {\n\
+                     if (i === raw.length || raw[i] === 0) {\n\
+                       if (i > start)\n\
+                         out.push(new Uint8Array(raw.subarray(start, i)));\n\
+                       start = i + 1;\n\
+                     }\n\
+                   }\n\
+                   return out;\n\
+                 }\n\
+               } catch (e) {}\n\
+               return (typeof process !== \"undefined\" && process.argv)\n\
+                 ? process.argv.filter((x) => x !== \"\")\n\
+                     .map((x) => new TextEncoder().encode(x))\n\
+                 : [];\n\
+             }\n\
+             sa_x_def([\"sa_env_argc\"], () => BigInt(sa_cmdline_entries().length));\n\
+             sa_x_def([\"sa_env_args_json\"], () => {\n\
+               const out = [91];\n\
+               sa_cmdline_entries().forEach((seg, idx) => {\n\
+                 if (idx > 0) out.push(44);\n\
+                 sa_json_escape_bytes(seg, out);\n\
+               });\n\
+               out.push(93);\n\
+               return sa_desc_text(new Uint8Array(out));\n\
+             });\n\
+             sa_x_def([\"sa_env_vars_json\"], () => {\n\
+               const out = [91];\n\
+               let first = true;\n\
+               const seen = new Set();\n\
+               const push = (k, v) => {\n\
+                 if (!first) out.push(44);\n\
+                 first = false;\n\
+                 for (const c of new TextEncoder().encode(\"{\\\"key\\\":\")) out.push(c);\n\
+                 sa_json_escape_bytes(k, out);\n\
+                 for (const c of new TextEncoder().encode(\",\\\"value\\\":\")) out.push(c);\n\
+                 sa_json_escape_bytes(v, out);\n\
+                 out.push(125);\n\
+               };\n\
+               const entries = sa_environ_entries();\n\
+               if (entries) {\n\
+                 for (const [k, raw] of entries) {\n\
+                   seen.add(k);\n\
+                   if (sa_env_overrides.has(k)) {\n\
+                     const v = sa_env_overrides.get(k);\n\
+                     if (v !== null) push(sa_unlatin1(k), v);\n\
+                   } else push(sa_unlatin1(k), raw);\n\
+                 }\n\
+               } else if (typeof process !== \"undefined\" && process.env) {\n\
+                 for (const [k, raw] of Object.entries(process.env)) {\n\
+                   if (k === \"\") continue;\n\
+                   const lk = sa_latin1(new TextEncoder().encode(k));\n\
+                   seen.add(lk);\n\
+                   if (sa_env_overrides.has(lk)) {\n\
+                     const v = sa_env_overrides.get(lk);\n\
+                     if (v !== null) push(sa_unlatin1(lk), v);\n\
+                   } else push(new TextEncoder().encode(k),\n\
+                     new TextEncoder().encode(String(raw)));\n\
+                 }\n\
+               }\n\
+               for (const [k, v] of sa_env_overrides) {\n\
+                 if (v !== null && !seen.has(k)) push(sa_unlatin1(k), v);\n\
+               }\n\
+               out.push(93);\n\
+               return sa_desc_text(new Uint8Array(out));\n\
+             });\n\
+             sa_x_def([\"sa_env_split_paths_json\"], (a) => {\n\
+               const b = sa_bytes_at(a[0], a[1]);\n\
+               if (b === null) return 0n;\n\
+               const out = [91];\n\
+               let start = 0, first = true;\n\
+               for (let i = 0; i <= b.length; i++) {\n\
+                 if (i === b.length || b[i] === 58) {\n\
+                   if (!first) out.push(44);\n\
+                   first = false;\n\
+                   sa_json_escape_bytes(b.subarray(start, i), out);\n\
+                   start = i + 1;\n\
+                 }\n\
+               }\n\
+               out.push(93);\n\
+               return sa_desc_text(new Uint8Array(out));\n\
+             });\n\
+             sa_x_def([\"sa_env_join_paths_json\"], (a) => {\n\
+               const b = sa_bytes_at(a[0], a[1]);\n\
+               if (b === null) return 0n;\n\
+               // Byte-level JSON string array parse (js232): raw bytes\n\
+               // pass through, \\u escapes UTF-8-encode (lone surrogate\n\
+               // as its 3-byte form), like the interpreter.\n\
+               const s = sa_latin1(b);\n\
+               const n = s.length;\n\
+               let pos = 0;\n\
+               const skipWs = () => {\n\
+                 while (pos < n && \" \\t\\n\\r\".includes(s[pos])) pos++;\n\
+               };\n\
+               const utf8 = (cp, out) => {\n\
+                 if (cp < 128) out.push(cp);\n\
+                 else if (cp < 2048) out.push(192 | (cp >> 6), 128 | (cp & 63));\n\
+                 else if (cp < 65536)\n\
+                   out.push(224 | (cp >> 12), 128 | ((cp >> 6) & 63),\n\
+                     128 | (cp & 63));\n\
+                 else out.push(240 | (cp >> 18), 128 | ((cp >> 12) & 63),\n\
+                   128 | ((cp >> 6) & 63), 128 | (cp & 63));\n\
+               };\n\
+               const parseString = () => {\n\
+                 if (pos >= n || s[pos] !== \"\\\"\") return null;\n\
+                 pos++;\n\
+                 const out = [];\n\
+                 while (pos < n) {\n\
+                   const c = s[pos];\n\
+                   if (c === \"\\\"\") { pos++; return new Uint8Array(out); }\n\
+                   if (c === \"\\\\\") {\n\
+                     pos++;\n\
+                     if (pos >= n) return null;\n\
+                     const e = s[pos];\n\
+                     if (e === \"\\\"\") out.push(34);\n\
+                     else if (e === \"\\\\\") out.push(92);\n\
+                     else if (e === \"/\") out.push(47);\n\
+                     else if (e === \"b\") out.push(8);\n\
+                     else if (e === \"f\") out.push(12);\n\
+                     else if (e === \"n\") out.push(10);\n\
+                     else if (e === \"r\") out.push(13);\n\
+                     else if (e === \"t\") out.push(9);\n\
+                     else if (e === \"u\") {\n\
+                       if (pos + 4 >= n) return null;\n\
+                       const hex = s.slice(pos + 1, pos + 5);\n\
+                       if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null;\n\
+                       let cp = parseInt(hex, 16);\n\
+                       pos += 4;\n\
+                       if (cp >= 55296 && cp <= 56319 && pos + 6 < n\n\
+                           && s[pos + 1] === \"\\\\\" && s[pos + 2] === \"u\") {\n\
+                         const hex2 = s.slice(pos + 3, pos + 7);\n\
+                         const cp1 = /^[0-9a-fA-F]{4}$/.test(hex2)\n\
+                           ? parseInt(hex2, 16) : -1;\n\
+                         if (cp1 >= 56320 && cp1 <= 57343) {\n\
+                           pos += 6;\n\
+                           cp = 65536 + ((cp - 55296) << 10) + (cp1 - 56320);\n\
+                         }\n\
+                       }\n\
+                       utf8(cp, out);\n\
+                     } else return null;\n\
+                     pos++;\n\
+                   } else { out.push(c.charCodeAt(0) & 255); pos++; }\n\
+                 }\n\
+                 return null;\n\
+               };\n\
+               skipWs();\n\
+               if (pos >= n || s[pos] !== \"[\") return 0n;\n\
+               pos++;\n\
+               skipWs();\n\
+               const parts = [];\n\
+               for (;;) {\n\
+                 if (pos < n && s[pos] === \"]\") { pos++; break; }\n\
+                 const item = parseString();\n\
+                 if (item === null) return 0n;\n\
+                 parts.push(item);\n\
+                 skipWs();\n\
+                 if (pos < n && s[pos] === \",\") { pos++; skipWs(); }\n\
+                 else if (pos < n && s[pos] === \"]\") { pos++; break; }\n\
+                 else return 0n;\n\
+               }\n\
+               if (parts.some((x) => x.includes(0))) return 0n;\n\
+               const joined = [];\n\
+               parts.forEach((part, i) => {\n\
+                 if (i > 0) joined.push(58);\n\
+                 for (const c of part) joined.push(c);\n\
+               });\n\
+               return sa_desc_text(new Uint8Array(joined));\n\
+             });\n\
+             sa_x_def([\"sa_env_set_current_dir\"], (a) => {\n\
+               const b = sa_bytes_at(a[0], a[1]);\n\
+               if (b === null) return 3n;\n\
+               let path;\n\
+               try {\n\
+                 path = new TextDecoder(\"utf-8\", { fatal: true }).decode(b);\n\
+               } catch (e) { return 3n; }\n\
+               try {\n\
+                 process.chdir(path);\n\
+                 return 0n;\n\
+               } catch (e) { return 3n; }\n\
+             });\n\
+             sa_x_def([\"sa_env_current_dir\"], () => {\n\
+               try {\n\
+                 const fs = sa_node_fs();\n\
+                 if (fs) {\n\
+                   const p = fs.readlinkSync(\"/proc/self/cwd\",\n\
+                     { encoding: \"buffer\" });\n\
+                   try {\n\
+                     const a1 = fs.statSync(p, { bigint: true });\n\
+                     const a2 = fs.statSync(\".\", { bigint: true });\n\
+                     if (a1.dev !== a2.dev || a1.ino !== a2.ino)\n\
+                       return sa_desc_text(new Uint8Array(0));\n\
+                   } catch (e) {\n\
+                     return sa_desc_text(new Uint8Array(0));\n\
+                   }\n\
+                   return sa_desc_text(p);\n\
+                 }\n\
+               } catch (e) {}\n\
+               return sa_desc_text(typeof process !== \"undefined\"\n\
+                 ? process.cwd() : \"\");\n\
+             });\n\
+             // ---- hostname raw (js255) ----\n\
+             sa_x_def([\"sa_std_net_hostname\"], (a) => {\n\
+               const out = a[2];\n\
+               if (out === undefined || !sa_out_ok(out, 8)) return 1n;\n\
+               const outp = Number(out & SA_MASK);\n\
+               sa_dv.setBigUint64(outp, 0n, true);\n\
+               let enc = null;\n\
+               try {\n\
+                 const fs = sa_node_fs();\n\
+                 if (fs) {\n\
+                   enc = fs.readFileSync(\"/proc/sys/kernel/hostname\");\n\
+                   if (enc.length > 0 && enc[enc.length - 1] === 10)\n\
+                     enc = enc.subarray(0, enc.length - 1);\n\
+                 }\n\
+               } catch (e) { enc = null; }\n\
+               if (enc === null) {\n\
+                 let name = \"\";\n\
+                 try {\n\
+                   const os = typeof process !== \"undefined\"\n\
+                     && process.getBuiltinModule\n\
+                     ? process.getBuiltinModule(\"node:os\") : null;\n\
+                   if (os) name = os.hostname();\n\
+                 } catch (e) {}\n\
+                 enc = new TextEncoder().encode(name);\n\
+               }\n\
+               const cap = sa_s64n(a[1]);\n\
+               if (enc.length > cap) return 9n;\n\
+               const buf = Number(a[0] & SA_MASK);\n\
+               if (buf !== 0 && enc.length > 0 && !sa_out_ok(buf, enc.length))\n\
+                 return 1n;\n\
+               if (buf !== 0) sa_mem.set(enc, buf);\n\
+               sa_dv.setBigUint64(outp, BigInt(enc.length), true);\n\
+               return 0n;\n\
+             });\n\
+             // ---- fs path raw bytes (js235/js241/js243) ----\n\
+             sa_x_def([\"sa_fs_metadata\", \"sa_std_fs_metadata\"], (a) => {\n\
+               const pb = sa_bytes_at(a[0], a[1]);\n\
+               if (pb === null) return { sa_status: 1n, sa_value: 0n };\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return { sa_status: 6n, sa_value: 0n };\n\
+               try {\n\
+                 const st = fs.statSync(Buffer.from(pb));\n\
+                 if (a.length > 2 && a[2] !== 0n && sa_out_ok(a[2], 16)) {\n\
+                   const out = Number(a[2] & SA_MASK);\n\
+                   sa_dv.setBigUint64(out, BigInt(st.size), true);\n\
+                   sa_dv.setBigUint64(out + 8, st.isDirectory() ? 1n : 0n, true);\n\
+                 }\n\
+                 let h = 0n;\n\
+                 if (typeof sa_x_handle_new === \"function\")\n\
+                   h = sa_x_handle_new({ kind: \"metadata\",\n\
+                     size: st.size, is_dir: st.isDirectory() });\n\
+                 return { sa_status: 0n, sa_value: h };\n\
+               } catch (e) {\n\
+                 return { sa_status: sa_fs_err(e), sa_value: 0n };\n\
+               }\n\
+             });\n\
+             function sa_fs_open_raw(ptr, len, flags) {\n\
+               const pb = sa_bytes_at(ptr, len);\n\
+               if (pb === null || pb.length === 0 || pb.includes(0)) return 1n;\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return 6n;\n\
+               const c = fs.constants;\n\
+               const fl = { 1: c.O_RDONLY, 2: c.O_WRONLY, 3: c.O_RDWR,\n\
+                 6: c.O_WRONLY | c.O_CREAT | c.O_TRUNC,\n\
+                 7: c.O_RDWR | c.O_CREAT | c.O_TRUNC,\n\
+                 14: c.O_WRONLY | c.O_CREAT | c.O_APPEND,\n\
+                 15: c.O_RDWR | c.O_CREAT | c.O_APPEND }[sa_s64n(flags)]\n\
+                 ?? c.O_RDONLY;\n\
+               try {\n\
+                 const fd = fs.openSync(Buffer.from(pb), fl, 0o666);\n\
+                 const h = BigInt(1000000 + fd);\n\
+                 if (typeof sa_x_handles !== \"undefined\")\n\
+                   sa_x_handles.set(h.toString(),\n\
+                     { kind: \"file\", fd: fd, path: sa_latin1(pb), live: true });\n\
+                 return h;\n\
+               } catch (e) { return sa_fs_err(e); }\n\
+             }\n\
+             sa_x_def([\"sa_fs_file_open\"],\n\
+               (a) => sa_fs_open_raw(a[0], a[1], a[2]));\n\
+             sa_x_def([\"sa_std_fs_open_read\"], (a) => {\n\
+               if (a[2] === undefined || !sa_out_ok(a[2], 8)) return 6n;\n\
+               const out = Number(a[2] & SA_MASK);\n\
+               sa_dv.setBigUint64(out, 0n, true);\n\
+               const h = sa_fs_open_raw(a[0], a[1], 1n);\n\
+               if (h < 1000000n) return h;\n\
+               sa_dv.setBigUint64(out, h, true);\n\
+               return 0n;\n\
+             });\n\
+             sa_x_def([\"sa_std_fs_open_write\"], (a) => {\n\
+               if (a[3] === undefined || !sa_out_ok(a[3], 8)) return 6n;\n\
+               const out = Number(a[3] & SA_MASK);\n\
+               sa_dv.setBigUint64(out, 0n, true);\n\
+               const h = sa_fs_open_raw(a[0], a[1], a[2] !== 0n ? 14n : 6n);\n\
+               if (h < 1000000n) return h;\n\
+               sa_dv.setBigUint64(out, h, true);\n\
+               return 0n;\n\
+             });\n\
+             // cookie jar save/load raw path; negative length answers 6.\n\
+             {\n\
+               const prevSave = SA_X_FNS[\"sa_cookie_jar_save\"];\n\
+               const prevLoad = SA_X_FNS[\"sa_cookie_jar_load\"];\n\
+               SA_X_FNS[\"sa_cookie_jar_save\"] = (a) => {\n\
+                 const pb = sa_bytes_at(a[1], a[2]);\n\
+                 if (pb === null) return 6n;\n\
+                 if (typeof sa_x_jar_ent !== \"function\" || !prevSave)\n\
+                   return prevSave ? prevSave(a) : 2n;\n\
+                 const e = sa_x_jar_ent(a);\n\
+                 if (!e) return 2n;\n\
+                 if (pb.length === 0) return 1n;\n\
+                 let out = \"\";\n\
+                 for (const ck of e.cookies) {\n\
+                   const fields = [(ck.http_only ? \"#HttpOnly_\" : \"\")\n\
+                     + ck.domain, ck.host_only ? \"FALSE\" : \"TRUE\",\n\
+                     ck.path || \"/\", ck.secure ? \"TRUE\" : \"FALSE\",\n\
+                     ck.expiry === null || ck.expiry === undefined\n\
+                       ? 0 : ck.expiry, ck.name, ck.value];\n\
+                   out += fields.join(\"\\t\") + \"\\n\";\n\
+                 }\n\
+                 const fs = sa_node_fs();\n\
+                 if (!fs) return 6n;\n\
+                 try { fs.writeFileSync(Buffer.from(pb), out); }\n\
+                 catch (err) { return 6n; }\n\
+                 return 0n;\n\
+               };\n\
+               SA_X_FNS[\"sa_cookie_jar_load\"] = (a) => {\n\
+                 const pb = sa_bytes_at(a[1], a[2]);\n\
+                 if (pb === null) return 6n;\n\
+                 if (typeof sa_x_jar_ent !== \"function\" || !prevLoad)\n\
+                   return prevLoad ? prevLoad(a) : 2n;\n\
+                 const e = sa_x_jar_ent(a);\n\
+                 if (!e) return 2n;\n\
+                 if (pb.length === 0) return 1n;\n\
+                 const fs = sa_node_fs();\n\
+                 if (!fs) return 6n;\n\
+                 let text;\n\
+                 try {\n\
+                   text = new TextDecoder().decode(\n\
+                     fs.readFileSync(Buffer.from(pb)));\n\
+                 } catch (err) { return 6n; }\n\
+                 const loaded = [];\n\
+                 for (const line of text.split(\"\\n\")) {\n\
+                   if (!line.trim()) continue;\n\
+                   let httpOnly = false;\n\
+                   let rest = line;\n\
+                   if (rest.startsWith(\"#HttpOnly_\")) {\n\
+                     httpOnly = true;\n\
+                     rest = rest.slice(10);\n\
+                   } else if (rest.startsWith(\"#\")) continue;\n\
+                   const f = rest.split(\"\\t\");\n\
+                   if (f.length !== 7) return 1n;\n\
+                   const expiry = Number(f[4]);\n\
+                   if (typeof sa_x_ck_valid_name === \"function\"\n\
+                       && (!sa_x_ck_valid_name(f[5])\n\
+                         || !sa_x_ck_valid_value(f[6])\n\
+                         || !Number.isFinite(expiry))) return 1n;\n\
+                   const ck = typeof sa_x_ck_new_obj === \"function\"\n\
+                     ? sa_x_ck_new_obj(f[5], f[6])\n\
+                     : { name: f[5], value: f[6] };\n\
+                   ck.domain = f[0].toLowerCase();\n\
+                   ck.host_only = f[1].toUpperCase() !== \"TRUE\";\n\
+                   ck.path = f[2] || \"/\";\n\
+                   ck.secure = f[3].toUpperCase() === \"TRUE\";\n\
+                   ck.http_only = httpOnly;\n\
+                   ck.expiry = expiry === 0 ? null : expiry;\n\
+                   if (ck.expiry !== null) ck.expires = ck.expiry;\n\
+                   ck.seq = (e.next_seq || 0) + loaded.length;\n\
+                   loaded.push(ck);\n\
+                 }\n\
+                 for (const ck of loaded) {\n\
+                   const idx = e.cookies.findIndex((x) =>\n\
+                     x.name === ck.name && x.domain === ck.domain\n\
+                     && x.path === ck.path);\n\
+                   if (idx >= 0) {\n\
+                     ck.seq = e.cookies[idx].seq;\n\
+                     e.cookies[idx] = ck;\n\
+                   } else e.cookies.push(ck);\n\
+                 }\n\
+                 e.next_seq = (e.next_seq || 0) + loaded.length;\n\
+                 if (a[3] !== undefined && a[3] !== 0n && sa_out_ok(a[3], 8))\n\
+                   sa_dv.setBigUint64(Number(a[3] & SA_MASK),\n\
+                     BigInt(loaded.length), true);\n\
+                 return 0n;\n\
+               };\n\
+             }\n\
+             // canonicalize: SA_FS_ROOT raw bytes from the base environ\n\
+             // only (overrides cannot widen it, js247/js257).\n\
+             sa_x_def([\"sa_std_fs_canonicalize\"], (a) => {\n\
+               const out = Number(a[2] & SA_MASK);\n\
+               if (!sa_out_ok(out, 8)) return 1n;\n\
+               sa_dv.setBigUint64(out, 0n, true);\n\
+               const pb = sa_bytes_at(a[0], a[1]);\n\
+               if (pb === null) return 1n;\n\
+               const fs = sa_node_fs();\n\
+               if (!fs) return 6n;\n\
+               const realpath = fs.realpathSync.native || fs.realpathSync;\n\
+               const roots = sa_env_lookup_raw(\"SA_FS_ROOT\", true);\n\
+               if (roots === null) {\n\
+                 let canon;\n\
+                 try { canon = realpath(Buffer.from(pb), { encoding: \"buffer\" }); }\n\
+                 catch (e) { canon = Buffer.from(pb); }\n\
+                 sa_dv.setBigUint64(out, sa_desc_text(canon), true);\n\
+                 return 0n;\n\
+               }\n\
+               let canon;\n\
+               try { canon = realpath(Buffer.from(pb), { encoding: \"buffer\" }); }\n\
+               catch (e) { return sa_fs_err(e); }\n\
+               const rootList = [];\n\
+               let start = 0;\n\
+               for (let i = 0; i <= roots.length; i++) {\n\
+                 if (i === roots.length || roots[i] === 58) {\n\
+                   if (i > start) rootList.push(roots.subarray(start, i));\n\
+                   start = i + 1;\n\
+                 }\n\
+               }\n\
+               const allowed = rootList.some((root) => {\n\
+                 let r;\n\
+                 try { r = realpath(Buffer.from(root), { encoding: \"buffer\" }); }\n\
+                 catch (e) { return false; }\n\
+                 if (canon.length < r.length) return false;\n\
+                 for (let i = 0; i < r.length; i++)\n\
+                   if (canon[i] !== r[i]) return false;\n\
+                 return canon.length === r.length\n\
+                   || (r.length === 1 && r[0] === 47)\n\
+                   || canon[r.length] === 47;\n\
+               });\n\
+               if (!allowed) {\n\
+                 if (typeof sa_x_errno !== \"undefined\") sa_x_errno = 13n;\n\
+                 return 4n;\n\
+               }\n\
+               sa_dv.setBigUint64(out, sa_desc_text(canon), true);\n\
+               return 0n;\n\
+             });\n\
+             // ---- child process raw bytes + env overrides ----\n\
+             // (js244 execve, js250 child env)\n\
+             function sa_child_env_entries() {\n\
+               const out = [];\n\
+               const seen = new Set();\n\
+               const entries = sa_environ_entries();\n\
+               const base = entries\n\
+                 ? entries.map(([k, v]) => [k, v])\n\
+                 : (typeof process !== \"undefined\" && process.env\n\
+                     ? Object.entries(process.env).map(([k, v]) =>\n\
+                         [sa_latin1(new TextEncoder().encode(k)),\n\
+                          new TextEncoder().encode(String(v))])\n\
+                     : []);\n\
+               for (const [k, v] of base) {\n\
+                 if (seen.has(k)) {\n\
+                   if (sa_env_overrides.has(k)) continue;\n\
+                   const kb = sa_unlatin1(k);\n\
+                   const e = new Uint8Array(kb.length + 1 + v.length);\n\
+                   e.set(kb); e[kb.length] = 61; e.set(v, kb.length + 1);\n\
+                   out.push(e);\n\
+                   continue;\n\
+                 }\n\
+                 seen.add(k);\n\
+                 const kb = sa_unlatin1(k);\n\
+                 if (sa_env_overrides.has(k)) {\n\
+                   const ov = sa_env_overrides.get(k);\n\
+                   if (ov === null) continue;\n\
+                   const e = new Uint8Array(kb.length + 1 + ov.length);\n\
+                   e.set(kb); e[kb.length] = 61; e.set(ov, kb.length + 1);\n\
+                   out.push(e);\n\
+                 } else {\n\
+                   const e = new Uint8Array(kb.length + 1 + v.length);\n\
+                   e.set(kb); e[kb.length] = 61; e.set(v, kb.length + 1);\n\
+                   out.push(e);\n\
+                 }\n\
+               }\n\
+               for (const [k, v] of sa_env_overrides) {\n\
+                 if (v !== null && !seen.has(k)) {\n\
+                   const kb = sa_unlatin1(k);\n\
+                   const e = new Uint8Array(kb.length + 1 + v.length);\n\
+                   e.set(kb); e[kb.length] = 61; e.set(v, kb.length + 1);\n\
+                   out.push(e);\n\
+                 }\n\
+               }\n\
+               return out;\n\
+             }\n\
+             function sa_pairs_bytes(base, count) {\n\
+               const out = [];\n\
+               const bp = Number(base & SA_MASK);\n\
+               if (!sa_out_ok(bp, count * 16)) return null;\n\
+               for (let i = 0; i < count; i++) {\n\
+                 const p = sa_dv.getBigUint64(bp + i * 16, true);\n\
+                 const l = sa_dv.getBigInt64(bp + i * 16 + 8, true);\n\
+                 const b = sa_bytes_at(p, l);\n\
+                 if (b === null) return null;\n\
+                 out.push(b);\n\
+               }\n\
+               return out;\n\
+             }\n\
+             function sa_child_run(argvB, envB, cwdB) {\n\
+               // envB: array of k=v byte entries. Returns\n\
+               // {status, signal, errno}.\n\
+               let cp = null;\n\
+               try {\n\
+                 cp = typeof process !== \"undefined\" && process.getBuiltinModule\n\
+                   ? process.getBuiltinModule(\"node:child_process\") : null;\n\
+               } catch (e) {}\n\
+               if (!cp || !cp.spawnSync) return { errno: 38 };\n\
+               const all = argvB.concat(envB, cwdB ? [cwdB] : []);\n\
+               if (all.some((b) => b.includes(0))) return { errno: 22 };\n\
+               const raw = all.some((b) => b.some((x) => x >= 128))\n\
+                 || argvB.some((b) => b.length === 0);\n\
+               if (!raw) {\n\
+                 const env = {};\n\
+                 for (const kv of envB) {\n\
+                   const s = sa_latin1(kv);\n\
+                   const eq = s.indexOf(\"=\");\n\
+                   if (eq > 0) env[s.slice(0, eq)] = s.slice(eq + 1);\n\
+                 }\n\
+                 let r;\n\
+                 try {\n\
+                   r = cp.spawnSync(sa_latin1(argvB[0]),\n\
+                     argvB.slice(1).map(sa_latin1),\n\
+                     { stdio: \"inherit\", env: env,\n\
+                       cwd: cwdB ? sa_latin1(cwdB) : undefined });\n\
+                 } catch (e) { return { errno: 22 }; }\n\
+                 if (r.error) {\n\
+                   const m = { ENOENT: 2, EACCES: 13, ENOTDIR: 20 };\n\
+                   return { errno: m[r.error.code] || 5 };\n\
+                 }\n\
+                 return { status: r.status, signal: r.signal };\n\
+               }\n\
+               const b64 = (b) => Buffer.from(b).toString(\"base64\") || \"-\";\n\
+               const script = [\n\
+                 \"import base64,ctypes,os,sys\",\n\
+                 \"def d(t):\",\n\
+                 \" return b'' if t=='-' else base64.b64decode(t)\",\n\
+                 \"a=sys.argv[1:]\",\n\
+                 \"cwd=d(a[0]);na=int(a[1]);ne=int(a[2])\",\n\
+                 \"argv=[d(t) for t in a[3:3+na]]\",\n\
+                 \"env={}\",\n\
+                 \"for t in a[3+na:3+na+ne]:\",\n\
+                 \" kv=d(t);eq=kv.find(b'=')\",\n\
+                 \" if eq>0: env[kv[:eq]]=kv[eq+1:]\",\n\
+                 \"try:\",\n\
+                 \" if cwd: os.chdir(cwd)\",\n\
+                 \" if any(len(x)==0 for x in argv):\",\n\
+                 \"  libc=ctypes.CDLL(None,use_errno=True)\",\n\
+                 \"  cargv=(ctypes.c_char_p*(len(argv)+1))(*argv,None)\",\n\
+                 \"  envb=[k+b'='+v for k,v in env.items()]\",\n\
+                 \"  cenvp=(ctypes.c_char_p*(len(envb)+1))(*envb,None)\",\n\
+                 \"  libc.execve(argv[0],cargv,cenvp)\",\n\
+                 \"  raise OSError(ctypes.get_errno(),os.strerror(ctypes.get_errno()))\",\n\
+                 \" os.execvpe(argv[0],argv,env)\",\n\
+                 \"except OSError as e:\",\n\
+                 \" os.write(3,str(e.errno or 5).encode())\",\n\
+                 \"except ValueError:\",\n\
+                 \" os.write(3,b'22')\",\n\
+               ].join(\"\\n\");\n\
+               let r;\n\
+               try {\n\
+                 r = cp.spawnSync(\"python3\",\n\
+                   [\"-c\", script, b64(cwdB || new Uint8Array(0)),\n\
+                    String(argvB.length), String(envB.length)]\n\
+                     .concat(argvB.map(b64), envB.map(b64)),\n\
+                   { stdio: [\"inherit\", \"inherit\", \"inherit\", \"pipe\"] });\n\
+               } catch (e) { return { errno: 22 }; }\n\
+               if (r.error) return { errno: 38 };\n\
+               const eno = parseInt(\n\
+                 r.output && r.output[3] ? r.output[3].toString() : \"\", 10);\n\
+               if (Number.isFinite(eno) && eno > 0) return { errno: eno };\n\
+               return { status: r.status, signal: r.signal };\n\
+             }\n\
+             const SA_SIG_NUM = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3,\n\
+               SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGBUS: 7, SIGFPE: 8,\n\
+               SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12,\n\
+               SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15 };\n\
+             sa_x_def([\"sa_unix_execve\"], (a) => {\n\
+               const neg = (eno) => {\n\
+                 if (typeof sa_x_errno !== \"undefined\")\n\
+                   sa_x_errno = BigInt(eno);\n\
+                 return BigInt(-eno) & SA_MASK;\n\
+               };\n\
+               const pathLen = sa_s64n(a[1]);\n\
+               const argvLen = sa_s64n(a[3]);\n\
+               if (pathLen <= 0 || argvLen <= 0 || argvLen > 4096)\n\
+                 return neg(22);\n\
+               const fileB = sa_bytes_at(a[0], a[1]);\n\
+               const argvB = sa_pairs_bytes(a[2], argvLen);\n\
+               if (fileB === null || argvB === null) return neg(22);\n\
+               let envB;\n\
+               if (a[4] === 0n) envB = sa_child_env_entries();\n\
+               else {\n\
+                 const envLen = sa_s64n(a[5]);\n\
+                 if (envLen < 0 || envLen > 4096) return neg(22);\n\
+                 envB = sa_pairs_bytes(a[4], envLen);\n\
+                 if (envB === null) return neg(22);\n\
+               }\n\
+               const argv = [fileB].concat(argvB.slice(1));\n\
+               const r = sa_child_run(argv, envB, null);\n\
+               if (r.errno) return neg(r.errno);\n\
+               if (r.signal) sa_exit(128 + (SA_SIG_NUM[r.signal] || 1));\n\
+               sa_exit(r.status === null || r.status === undefined\n\
+                 ? 127 : r.status);\n\
+               return 0n;\n\
+             });\n\
+             sa_x_def([\"sa_std_process_spawn\"], (a) => {\n\
+               if (a[2] === undefined || !sa_out_ok(a[2], 8)) return 6n;\n\
+               const out = Number(a[2] & SA_MASK);\n\
+               sa_dv.setBigUint64(out, 0n, true);\n\
+               const n = sa_s64n(a[1]);\n\
+               if (n <= 0 || n > 4096 || a[0] === 0n) return 1n;\n\
+               const argvB = sa_pairs_bytes(a[0], n);\n\
+               if (argvB === null || argvB.some((b) => b.length > 1048576))\n\
+                 return 1n;\n\
+               const r = sa_child_run(argvB, sa_child_env_entries(), null);\n\
+               if (r.errno) {\n\
+                 const m = { 2: 3n, 13: 4n, 22: 1n, 12: 5n };\n\
+                 return m[r.errno] || 6n;\n\
+               }\n\
+               const status = r.signal\n\
+                 ? 128 + (SA_SIG_NUM[r.signal] || 1) : (r.status ?? 1);\n\
+               let h = 0n;\n\
+               if (typeof sa_x_handle_new === \"function\")\n\
+                 h = sa_x_handle_new({ kind: \"proc\", status: status });\n\
+               sa_dv.setBigUint64(out, h, true);\n\
+               if (typeof sa_x_last_error !== \"undefined\")\n\
+                 sa_x_last_error = 0n;\n\
+               return 0n;\n\
+             });\n\
+             sa_x_def([\"sa_std_process_exec_command_ext\"], (a) => {\n\
+               const n = sa_s64n(a[1]);\n\
+               if (n <= 0 || n > 4096) return SA_MASK;\n\
+               const argvB = sa_pairs_bytes(a[0], n);\n\
+               if (argvB === null) return SA_MASK;\n\
+               let cwdB = null;\n\
+               if (a[4] !== undefined && a[4] !== 0n) {\n\
+                 cwdB = sa_bytes_at(a[2], a[3]);\n\
+                 if (cwdB === null) return SA_MASK;\n\
+               }\n\
+               const r = sa_child_run(argvB, sa_child_env_entries(), cwdB);\n\
+               if (r.errno) return SA_MASK;\n\
+               if (r.signal) return BigInt(128 + (SA_SIG_NUM[r.signal] || 1));\n\
+               return BigInt(r.status === null || r.status === undefined\n\
+                 ? 1 : r.status);\n\
+             });\n\
+             // time utc_now: 26-byte record, out slot checked (js182).\n\
+             sa_x_def([\"sa_time_utc_now\"], (a) => {\n\
+               if (a[0] === undefined || !sa_out_ok(a[0], 26)) {\n\
+                 if (typeof sa_x_last_error !== \"undefined\")\n\
+                   sa_x_last_error = 1n;\n\
+                 return 1n;\n\
+               }\n\
+               const out = Number(a[0] & SA_MASK);\n\
+               const nowMs = Date.now();\n\
+               const d = new Date(nowMs);\n\
+               sa_dv.setBigInt64(out, BigInt(nowMs), true);\n\
+               sa_dv.setBigInt64(out + 8, BigInt(nowMs) * 1000000n, true);\n\
+               sa_dv.setUint16(out + 16, d.getUTCFullYear(), true);\n\
+               sa_mem[out + 18] = d.getUTCMonth() + 1;\n\
+               sa_mem[out + 19] = d.getUTCDate();\n\
+               sa_mem[out + 20] = d.getUTCHours();\n\
+               sa_mem[out + 21] = d.getUTCMinutes();\n\
+               sa_mem[out + 22] = d.getUTCSeconds();\n\
+               sa_mem[out + 23] = 0;\n\
+               sa_dv.setUint16(out + 24, d.getUTCMilliseconds(), true);\n\
+               if (typeof sa_x_last_error !== \"undefined\")\n\
+                 sa_x_last_error = 0n;\n\
+               return 0n;\n\
+             });\n");
     }
     i = 0;
     while i < ctx.fn_idx.len() {
