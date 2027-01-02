@@ -965,6 +965,15 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool, lib: bool)
     // result is converted back to a pattern (or pair).
     let main_wrap = "typeof sa_fn_main === \"function\" ? (...a) => { const r = sa_fn_main(...a.map(x => typeof x === \"bigint\" ? sa_dual(x & SA_MASK) : x)); return Array.isArray(r) ? [sa_big(r[0]), sa_big(r[1])] : sa_big(r); } : null";
     if lib {
+        // Host extern registration: JS host (e.g. PlayCanvas
+        // thin mapping) supplies extern fn implementations.
+        // fn receives raw BigInt-pattern args array, returns
+        // BigInt pattern / number.
+        if cjs {
+            out.push_str("if (typeof module !== \"undefined\" && module.exports) module.exports.sa_set_host = (name, fn) => { SA_X_FNS[name] = fn; };\n");
+        } else {
+            out.push_str("export const sa_set_host = (name, fn) => { SA_X_FNS[name] = fn; };\n");
+        }
         // @export bare-name surface when present; else
         // defined functions excluding main.
         let mut any_export = false;
