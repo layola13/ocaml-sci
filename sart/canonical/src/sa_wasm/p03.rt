@@ -490,7 +490,10 @@ use std::collections::HashMap;
                 || n == "sa_fmt_buffer_len"
                 || n == "sa_fmt_buffer_free"
                 || n == "sa_mem_free" || n == "mmap"
-                || n == "munmap" || n == "mprotect";
+                || n == "munmap" || n == "mprotect"
+                || n == "npm_totalmem" || n == "npm_parallelism"
+                || n == "npm_isabs" || n == "npm_ns_isabs"
+                || n == "npm_iseq" || n == "npm_ns_iseq";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;
