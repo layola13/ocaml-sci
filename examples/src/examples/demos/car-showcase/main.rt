@@ -115,6 +115,7 @@ pub fn init() -> i32 {
     unsafe { pc_frame_set(camera, 1, 0.04); }
     unsafe { pc_frame_set(camera, 0, 1.0); }
     unsafe { pc_frame_set(camera, 7, 0.3); }
+    unsafe { pc_frame_set(camera, 18, 1.0); }
     unsafe { pc_frame_set(camera, 19, 0.04); }
     unsafe { pc_frame_set(camera, 21, 0.0); }
     unsafe { pc_frame_set(camera, 24, 0.0); }
