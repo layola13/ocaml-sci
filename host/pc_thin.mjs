@@ -64,8 +64,8 @@ export function createThinHost(pc, app) {
     pc_app_root: () => put({ e: app.root }),
     pc_addChild: ([p, c]) => { get(p).e.addChild(get(c).e); return 0n; },
     pc_destroy: ([h]) => { get(h).e.destroy(); objs[i32(h)] = null; return 0n; },
-    pc_setLocalPosition: ([h, x, y, z]) => { get(h).e.setPosition(f64(x), f64(y), f64(z)); return 0n; },
-    pc_setLocalEulerAngles: ([h, x, y, z]) => { get(h).e.setEulerAngles(f64(x), f64(y), f64(z)); return 0n; },
+    pc_setLocalPosition: ([h, x, y, z]) => { get(h).e.setLocalPosition(f64(x), f64(y), f64(z)); return 0n; },
+    pc_setLocalEulerAngles: ([h, x, y, z]) => { get(h).e.setLocalEulerAngles(f64(x), f64(y), f64(z)); return 0n; },
     pc_setLocalScale: ([h, x, y, z]) => { get(h).e.setLocalScale(f64(x), f64(y), f64(z)); return 0n; },
     pc_rotate: ([h, x, y, z]) => { get(h).e.rotate(f64(x), f64(y), f64(z)); return 0n; },
     pc_addComponent_render: ([h, kind]) => {
