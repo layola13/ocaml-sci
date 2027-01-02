@@ -19,6 +19,28 @@ pub const GLUE_HTTP: &str = r#"  // family-http-client: SYNCHRONOUS face only (3
   // outside 1..9 / unknown-or-double free return rc2 and
   // resp_status on a bad resp returns 0 (interp shape).
   // Host overrides win; defaultHost:false disables.
+  // family-http-server: SEEDED-QUEUE face only (302's 13
+  // externs; v2/try_ready/resp_new/add_header/send_head/
+  // hist are later families). NO SOCKET IS OPENED: not in
+  // the browser (which cannot listen) and not in Node
+  // either -- start records host/port only, accept serves
+  // ONLY caller-seeded options.httpServerRequests =
+  // [{path, headers, body}, ...], and responses are
+  // collected host-side for api.httpServerResponses();
+  // no byte ever goes on any wire. Sync accept cannot
+  // block, so an empty seeded queue throws loudly at
+  // accept instead of faking a request. A real listening
+  // server is a later separate family; a caller may
+  // override any of these host fns with one. cap_net
+  // gate applies (sa_http_ prefix). Bad handle and
+  // unknown/double free return rc2, missing header rc2
+  // (interp shape); bounds throw loudly via range.
+  const httpServers = new Map();
+  const httpServerReqs = new Map();
+  const httpServerResps = new Map();
+  const httpServerQueue =
+    (options.httpServerRequests || []).slice();
+  const httpServerResponsesList = [];
   const httpClients = new Map();
   const httpReqs = new Map();
   const httpResps = new Map();
@@ -38,6 +60,18 @@ pub const GLUE_HTTP: &str = r#"  // family-http-client: SYNCHRONOUS face only (3
     const [p] = range(out, 8, what);
     new DataView(instanceRef.exports.memory.buffer)
       .setBigUint64(p, BigInt(h), true);
+  };
+  const httpWriteStrOut = (outPtr, outLen, str, what) => {
+    range(outPtr, 8, what + " out_ptr");
+    range(outLen, 8, what + " out_len");
+    const bytes = new TextEncoder().encode(str);
+    const ptr = instanceRef.exports.sa_wasm_mem_alloc(
+      BigInt(Math.max(bytes.length, 1)), 1n);
+    memBytes(ptr, bytes.length).set(bytes);
+    const dv = new DataView(instanceRef.exports.memory.buffer);
+    dv.setBigUint64(Number(outPtr), BigInt(ptr), true);
+    dv.setBigUint64(Number(outLen), BigInt(bytes.length), true);
+    return 0;
   };
   const httpSendSync = (req) => {
     if (!cpMod) return null;
@@ -160,5 +194,100 @@ pub const GLUE_HTTP: &str = r#"  // family-http-client: SYNCHRONOUS face only (3
       httpReqs.delete(Number(req)) ? 0 : 2,
     sa_http_client_free: (client) =>
       httpClients.delete(Number(client)) ? 0 : 2,
+    sa_http_server_new: (out) => {
+      const h = httpNextHandle++;
+      httpWriteHandle(out, h, "sa_http_server_new out");
+      httpServers.set(h, { started: false });
+      return 0;
+    },
+    sa_http_server_start: (server, host, hostLen, port) => {
+      const srv = httpServers.get(Number(server));
+      if (!srv) return 2;
+      srv.started = true;
+      srv.host = jsReadStr(host, hostLen,
+        "sa_http_server_start host");
+      srv.port = Number(port);
+      return 0;
+    },
+    sa_http_server_accept: (server, out) => {
+      if (!httpServers.has(Number(server))) return 2;
+      range(out, 8, "sa_http_server_accept out");
+      const seed = httpServerQueue.shift();
+      if (!seed)
+        throw new Error("sa-wasm: http server accept with "
+          + "empty seeded queue "
+          + "(options.httpServerRequests); sync accept "
+          + "cannot block and no socket is opened -- seed "
+          + "a request or supply host "
+          + "sa_http_server_accept");
+      const h = httpNextHandle++;
+      httpServerReqs.set(h, {
+        path: seed.path || "/",
+        headers: seed.headers || {},
+        body: seed.body || "" });
+      httpWriteHandle(out, h, "sa_http_server_accept out");
+      return 0;
+    },
+    sa_http_server_req_get_path: (req, outPtr, outLen) => {
+      const r = httpServerReqs.get(Number(req));
+      if (!r) return 2;
+      return httpWriteStrOut(outPtr, outLen, r.path,
+        "sa_http_server_req_get_path");
+    },
+    sa_http_server_req_get_header:
+        (req, key, keyLen, outPtr, outLen) => {
+      const r = httpServerReqs.get(Number(req));
+      if (!r) return 2;
+      const k = jsReadStr(key, keyLen,
+        "sa_http_server_req_get_header key").toLowerCase();
+      for (const [hk, hv] of Object.entries(r.headers))
+        if (hk.toLowerCase() === k)
+          return httpWriteStrOut(outPtr, outLen, String(hv),
+            "sa_http_server_req_get_header");
+      return 2;
+    },
+    sa_http_server_req_get_body: (req, outPtr, outLen) => {
+      const r = httpServerReqs.get(Number(req));
+      if (!r) return 2;
+      return httpWriteStrOut(outPtr, outLen, r.body,
+        "sa_http_server_req_get_body");
+    },
+    sa_http_server_resp_stream_new: (req, status, out) => {
+      if (!httpServerReqs.has(Number(req))) return 2;
+      const h = httpNextHandle++;
+      httpWriteHandle(out, h,
+        "sa_http_server_resp_stream_new out");
+      httpServerResps.set(h,
+        { status: Number(status), chunks: [] });
+      return 0;
+    },
+    sa_http_server_resp_stream_write:
+        (resp, body, bodyLen) => {
+      const r = httpServerResps.get(Number(resp));
+      if (!r) return 2;
+      const [p, n] = range(body, bodyLen,
+        "sa_http_server_resp_stream_write body");
+      r.chunks.push(memView().slice(p, p + n));
+      return 0;
+    },
+    sa_http_server_resp_stream_flush: (resp) =>
+      httpServerResps.has(Number(resp)) ? 0 : 2,
+    sa_http_server_resp_stream_end: (resp) => {
+      const r = httpServerResps.get(Number(resp));
+      if (!r) return 2;
+      const total = r.chunks.reduce((a, c) => a + c.length, 0);
+      const body = new Uint8Array(total);
+      let pos = 0;
+      for (const c of r.chunks) { body.set(c, pos); pos += c.length; }
+      httpServerResponsesList.push({ status: r.status,
+        body: new TextDecoder("utf-8").decode(body) });
+      return 0;
+    },
+    sa_http_server_resp_stream_free: (resp) =>
+      httpServerResps.delete(Number(resp)) ? 0 : 2,
+    sa_http_server_req_free: (req) =>
+      httpServerReqs.delete(Number(req)) ? 0 : 2,
+    sa_http_server_free: (server) =>
+      httpServers.delete(Number(server)) ? 0 : 2,
     });
 "#;
