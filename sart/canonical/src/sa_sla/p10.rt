@@ -270,4 +270,275 @@ use std::collections::HashMap;
             }
         }
 
+
+        // str::push(c) (next8, stage1 prog.sla:385
+        // json_escape b.push(c), c a byte code): wb is
+        // the (base, word_off) of the string pair in its
+        // place, captured by gen_method; empty base means
+        // a temporary receiver, which cannot be mutated
+        // in place and fails loudly. Argument is an
+        // integer/char codepoint, UTF-8 encoded by the
+        // helper; a string argument is push_str, which
+        // stays unimplemented (translate rewrites it).
+        pub fn gen_str_push(&mut self, nd: i64,
+                            node: &Node, recv: Val,
+                            wb: (String, i64)) -> Val {
+            if node.kids.len() != 1 {
+                self.fail(nd, String::from(
+                    "str::push expects one char argument"));
+            } else if wb.0.is_empty() {
+                self.fail(nd, String::from(
+                    "str::push needs a place receiver \
+                     (variable, field, index or *ref); \
+                     a temporary string cannot be \
+                     mutated in place"));
+            }
+            if node.kids.len() != 1 || wb.0.is_empty() {
+                self.release_val(&recv);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_VOID);
+            }
+            let a0 = self.gen_expr(node.kids[0]);
+            let a = self.materialize(a0);
+            if !ty_is_int(a.ty) {
+                self.fail(nd, format!(
+                    "str::push expects a char/integer \
+                     codepoint argument, found {} \
+                     (push_str is not in the sart \
+                     build-sla subset)",
+                    tstr_of(a.ty, &a.sname, a.elem,
+                            a.len)));
+                self.release_val(&a);
+                self.release_val(&recv);
+                let r = self.fresh();
+                self.emit(&format!("{} = add 0, 0", r));
+                return val(r, TY_VOID);
+            }
+            self.need_str_push = true;
+            let addr = if wb.1 == 0 {
+                wb.0.clone()
+            } else {
+                let p = self.fresh();
+                self.emit(&format!(
+                    "{} = ptr_add {}, {}", p, wb.0,
+                    wb.1 * 8));
+                p
+            };
+            self.emit(&format!(
+                "call @sla_str_push_char({}, {})",
+                addr, a.reg));
+            if addr != wb.0 {
+                self.emit(&format!("!{}", addr));
+            }
+            self.release_val(&a);
+            self.release_val(&recv);
+            let r = self.fresh();
+            self.emit(&format!("{} = add 0, 0", r));
+            val(r, TY_VOID)
+        }
+
     }
+
+    // str::push helper (next8): hdr addresses the string
+    // (ptr, len) pair in its place; alloc a fresh buffer,
+    // copy old bytes, UTF-8 encode c, store the pair back.
+    // Other copies of the string keep the old pair (value
+    // semantics, same as b = b + x). Invalid codepoints
+    // (surrogate / > U+10FFFF / negative as u64) panic(161).
+    pub const STR_PUSH_SA: &str = "\
+@sla_str_push_char(hdr: ptr, c: u64) -> void:
+L_ENTRY:
+    slot = stack_alloc 8
+    b1 = ugt c, 1114111
+    d = sub c, 55296
+    b2 = ult d, 2048
+    !d
+    bad = or b1, b2
+    !b1
+    !b2
+    br bad -> L_BAD, L_OK
+L_BAD:
+    !bad
+    !slot
+    !hdr
+    !c
+    panic(161)
+L_OK:
+    !bad
+    n1 = ult c, 128
+    br n1 -> L_N1, L_C2
+L_N1:
+    !n1
+    store slot+0, 1 as i64
+    jmp L_COPY
+L_C2:
+    !n1
+    n2 = ult c, 2048
+    br n2 -> L_N2, L_C3
+L_N2:
+    !n2
+    store slot+0, 2 as i64
+    jmp L_COPY
+L_C3:
+    !n2
+    n3 = ult c, 65536
+    br n3 -> L_N3, L_N4
+L_N3:
+    !n3
+    store slot+0, 3 as i64
+    jmp L_COPY
+L_N4:
+    !n3
+    store slot+0, 4 as i64
+    jmp L_COPY
+L_COPY:
+    p = load hdr+0 as ptr
+    l = load hdr+8 as i64
+    n = load slot+0 as i64
+    total = add l, n
+    cap = add total, 1
+    buf = alloc cap
+    !cap
+    store hdr+0, buf as i64
+    store hdr+8, total as i64
+    store slot+0, 0 as i64
+    jmp L_COND
+L_COND:
+    i = load slot+0 as i64
+    cc = ult i, l
+    br cc -> L_BODY, L_ENC
+L_BODY:
+    !cc
+    a = ptr_add p, i
+    av = load a+0 as u8
+    !a
+    dd = ptr_add buf, i
+    store dd+0, av as u8
+    !av
+    !dd
+    i2 = add i, 1
+    !i
+    store slot+0, i2 as i64
+    !i2
+    jmp L_COND
+L_ENC:
+    !cc
+    !i
+    e1 = eq n, 1
+    br e1 -> L_E1, L_EC2
+L_E1:
+    !e1
+    d0 = ptr_add buf, l
+    store d0+0, c as u8
+    !d0
+    jmp L_DONE
+L_EC2:
+    !e1
+    e2 = eq n, 2
+    br e2 -> L_E2, L_EC3
+L_E2:
+    !e2
+    q = udiv c, 64
+    b0 = add q, 192
+    !q
+    d0 = ptr_add buf, l
+    store d0+0, b0 as u8
+    !b0
+    !d0
+    r = urem c, 64
+    b1x = add r, 128
+    !r
+    o1 = add l, 1
+    d1 = ptr_add buf, o1
+    !o1
+    store d1+0, b1x as u8
+    !b1x
+    !d1
+    jmp L_DONE
+L_EC3:
+    !e2
+    e3 = eq n, 3
+    br e3 -> L_E3, L_E4
+L_E3:
+    !e3
+    q = udiv c, 4096
+    b0 = add q, 224
+    !q
+    d0 = ptr_add buf, l
+    store d0+0, b0 as u8
+    !b0
+    !d0
+    q2 = udiv c, 64
+    r2 = urem q2, 64
+    !q2
+    b1x = add r2, 128
+    !r2
+    o1 = add l, 1
+    d1 = ptr_add buf, o1
+    !o1
+    store d1+0, b1x as u8
+    !b1x
+    !d1
+    r = urem c, 64
+    b2x = add r, 128
+    !r
+    o2 = add l, 2
+    d2 = ptr_add buf, o2
+    !o2
+    store d2+0, b2x as u8
+    !b2x
+    !d2
+    jmp L_DONE
+L_E4:
+    !e3
+    q = udiv c, 262144
+    b0 = add q, 240
+    !q
+    d0 = ptr_add buf, l
+    store d0+0, b0 as u8
+    !b0
+    !d0
+    q2 = udiv c, 4096
+    r2 = urem q2, 64
+    !q2
+    b1x = add r2, 128
+    !r2
+    o1 = add l, 1
+    d1 = ptr_add buf, o1
+    !o1
+    store d1+0, b1x as u8
+    !b1x
+    !d1
+    q3 = udiv c, 64
+    r3 = urem q3, 64
+    !q3
+    b2x = add r3, 128
+    !r3
+    o2 = add l, 2
+    d2 = ptr_add buf, o2
+    !o2
+    store d2+0, b2x as u8
+    !b2x
+    !d2
+    r = urem c, 64
+    b3x = add r, 128
+    !r
+    o3 = add l, 3
+    d3 = ptr_add buf, o3
+    !o3
+    store d3+0, b3x as u8
+    !b3x
+    !d3
+    jmp L_DONE
+L_DONE:
+    !slot
+    !p
+    !l
+    !n
+    !total
+    !hdr
+    !c
+    return
+
+";

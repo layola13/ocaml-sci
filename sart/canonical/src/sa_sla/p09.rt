@@ -165,6 +165,8 @@ use std::collections::HashMap;
             // a Vec/Map header at a nonzero field offset is
             // updated in place instead of in a temp copy
             let mut extra: Vec<String> = Vec::new();
+            // string-pair place for str::push writeback
+            let mut wb = (String::new(), 0);
             let recv = if self.is_place(node.a) {
                 let (base, off, ty0, sname, elem, len, ex) =
                     self.gen_target(nd, node.a);
@@ -186,7 +188,13 @@ use std::collections::HashMap;
                         let o = self.load_val(
                             &ptr.reg, 0, ity, &inner,
                             TY_UNKNOWN, 0);
-                        self.release_val(&ptr);
+                        if ity == TY_STR
+                            && node.s == "push" {
+                            wb = (ptr.reg.clone(), 0);
+                            extra.push(ptr.reg.clone());
+                        } else {
+                            self.release_val(&ptr);
+                        }
                         o
                     }
                 } else if is_agg(ty) {
@@ -207,6 +215,9 @@ use std::collections::HashMap;
                     o.owned = false;
                     o
                 } else {
+                    if ty == TY_STR {
+                        wb = (base.clone(), off);
+                    }
                     self.load_val(&base, off, ty, &sname,
                                   elem, len)
                 }
@@ -226,7 +237,13 @@ use std::collections::HashMap;
                         let o = self.load_val(
                             &recv0.reg, 0, ity, &inner,
                             TY_UNKNOWN, 0);
-                        self.release_val(&recv0);
+                        if ity == TY_STR
+                            && node.s == "push" {
+                            wb = (recv0.reg.clone(), 0);
+                            extra.push(recv0.reg.clone());
+                        } else {
+                            self.release_val(&recv0);
+                        }
                         o
                     }
                 } else { recv0 }
@@ -247,7 +264,7 @@ use std::collections::HashMap;
                     self.materialize(recv)
                 }
                 TY_STR => self.gen_str_method(
-                    nd, node, recv),
+                    nd, node, recv, wb),
                 _ => {
                     self.fail(nd, format!(
                         "method call on a value of type {}; \
@@ -278,8 +295,11 @@ use std::collections::HashMap;
         // Oracle SLA subset models only len; these are a
         // deliberate stage1 extension, Rust str semantics.
         pub fn gen_str_method(&mut self, nd: i64,
-                              node: &Node, recv: Val) -> Val {
+                              node: &Node, recv: Val,
+                              wb: (String, i64)) -> Val {
             match node.s.as_str() {
+                "push" => self.gen_str_push(
+                    nd, node, recv, wb),
                 "len" => {
                     if !node.kids.is_empty() {
                         self.fail(nd, String::from(
@@ -377,7 +397,7 @@ use std::collections::HashMap;
                          to_string, to_owned, \
                          into_bytes, as_bytes, \
                          starts_with, ends_with, \
-                         contains)", node.s));
+                         contains, push)", node.s));
                     self.release_val(&recv);
                     let r = self.fresh();
                     self.emit(&format!("{} = add 0, 0", r));

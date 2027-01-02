@@ -36,7 +36,7 @@ use std::collections::HashMap;
             need_concat: false, enums: Vec::new(),
             enum_idx: HashMap::new(), gen_sigs: Vec::new(),
             gen_idx: HashMap::new(), pending: Vec::new(),
-            need_vec: false, need_map: false, need_map_words: false, need_str_methods: false, closures: Vec::new(),
+            need_vec: false, need_map: false, need_map_words: false, need_str_methods: false, need_str_push: false, closures: Vec::new(),
             in_poll: false, poll_fut: String::new(),
             async_state: 1, need_async: false,
             async_kinds: Vec::new(), derives: HashMap::new(),
@@ -375,6 +375,9 @@ use std::collections::HashMap;
         }
         if lo.need_str_methods {
             sa.push_str(STR_METHODS_SA);
+        }
+        if lo.need_str_push {
+            sa.push_str(STR_PUSH_SA);
         }
         if lo.need_vec {
             sa.push_str(VEC_SA);

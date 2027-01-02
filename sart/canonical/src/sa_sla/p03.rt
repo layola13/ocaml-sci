@@ -260,6 +260,7 @@ use std::collections::HashMap;
         pub need_map: bool,
         pub need_map_words: bool,
         pub need_str_methods: bool,
+        pub need_str_push: bool,
         pub closures: Vec<(String, i64, i64)>,
         pub in_poll: bool,
         pub poll_fut: String,
