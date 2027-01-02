@@ -573,6 +573,22 @@ exit 228），翻转 b6-vec-string-elem 拒绝为 run；合并探针
 hidden_files/perf-bench-20270102/oc_main.exe（本地 OCaml
 sa，非 BEAR sart，全链等价未宣称）。
 
+批10 fam-const（2027-01-03，const-eval 墙）：
+`const fn` 标量（无参/标量/enum/bool 参数与返回、mut
+参数、let/赋值/if-else/early return/本地数组/const 数组
+下标、const fn 链式调用）运行时普通 fn 化，const 上下文
+（const 初始化、数组类型长度 `[i32; n()]`、const 数组
+元素）token 级求值折叠，顺序无关。`const A: [i32; 3] =
+[10, 20, 12]` 数组字面量（无标注/repeat/拷贝/本地
+const 数组同吃，元素 const 表达式）折叠为 sa3 const 槽：
+字面量与变量下标读（越界陷阱）、len/is_empty、for、拷贝、
+iter/slice 快照/数组返回。i64 wrap + bool 单独跟踪、
+执行路径求值（死分支除零不触发）。递归/循环/match/
+浮点/借用/聚合/泛型/嵌套/impl const fn、!int、嵌套/
+浮点 const 数组元素等响亮命名拒（见 REJECTS.md 批10）。
+demo 22_const_eval 剥 `@rattle_compat;` 整文件真 SA
+check 0、run 42。探针 b10c-* 90 例。
+
 ## 响亮拒绝
 
 其余一切响亮命名拒绝（带行号，exit 2），不静默丢弃/近似。
@@ -695,3 +711,15 @@ Attribute/TraitGenericSlice/TypeAlias 各 2。
 SA_BIN=~/workspace/goals/goal/hidden_files/
 perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
 sart，全链等价未宣称，真实语料 bob/sq 未跑）。
+批10 fam-const 探针 1147/1147（真 SA check/run，含批1–9 回归 1057；新增 b10c-* 90 例）。demo22 整文件 check 0 run 42。SA_BIN=~/workspace/goals/goal/hidden_files/perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR sart，全链等价未宣称）。
+
+批10 fam-cfg 探针 1112/1112（真 SA check/run，含批1–9 回归
+1057；新增 b10a-* 55 例：32 run + 23 拒绝）。`#[cfg(any())]`
+剔 item、`#[cfg(all())]` 留 item、三值 any/all/not（未知谓词
+不猜、未决定 CfgUnsupported）、`cfg!` bool 字面量；
+`#[unconfined]`/`#[total]`/`#[derive(Drop)]` 证明面擦除并
+记录注释（Drop trait/顺序未建模，登记 REJECTS.md 批10 节）。
+demos 93_attrs_cfg / 55_derive_drop_unconfined 整文件真 SA
+check 0 run 42。SA_BIN=~/workspace/goals/goal/hidden_files/
+perf-bench-20270102/oc_main.exe（本地 OCaml sa，非 BEAR
+sart，全链等价未宣称）。

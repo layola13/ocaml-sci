@@ -671,3 +671,98 @@ SimdFloat32ArithUnsupported 响亮拒，见下）：
   try_lock/try_borrow* *MethodUnsupported；guard 标量
   上下文 GuardValueUnsupported；drop 后用
   GuardUseAfterDropUnsupported。
+
+批10 fam-const（2027-01-03，const fn 标量 + const 数组）：
+- 已吃：顶层 const fn（无参/标量/enum/bool 参数与返回、
+  mut 参数、let/let mut/const 本地、赋值/复合赋值、if/
+  else-if/else 语句与表达式、early return、块尾值、本地
+  let/const 数组字面量与下标、const 数组下标/len/is_empty、
+  const fn 链式调用、cast/位运算/移位/负数除模、char、
+  ensures/requires 子句降级同普通 fn）。运行时普通 fn 化，
+  const 上下文（const 初始化、数组类型长度、const 数组
+  元素）token 级求值折叠；顺序无关（先用后声明）。
+- 已吃：const 数组字面量（标注 [scalar/enum/bool; len]、
+  无标注字面量、[v; n] repeat、const 数组拷贝含前向引用、
+  本地 const 数组），元素为 const 表达式。字面量/变量
+  下标读（变量越界除零陷阱 exit 228）、len/is_empty、for、
+  let 拷贝、iter().sum()、&A 切片快照、数组返回、闭包内
+  下标。顶层槽为 sa3 const（base_i），只读。
+- 口径：i64 字 wrap（同全转写器标量宽度擦除，显式 as
+  cast 才掩码/符号扩展）；bool 单独跟踪（!true/比较 0/1
+  精确，bool/int 混算 const 上下文响亮拒）；执行路径
+  求值（未走 if/&&/|| 侧只查禁用构造不求值，死分支
+  除零不触发，同运行时 fn）；const 数组 cap 1024
+  （ConstArrayTooLargeUnsupported）。
+- 响亮拒：递归 const fn（直接/互递归）
+  ConstFnRecursionUnsupported、循环/ break/continue
+  ConstFnLoopUnsupported、match ConstFnMatchUnsupported、
+  浮点参数/返回/字面量/本地 ConstFnFloatUnsupported、
+  借用参数/返回/体内 borrow/deref
+  ConstFnBorrowUnsupported、聚合/void 参数返回
+  ConstFnTypeUnsupported、泛型 ConstFnGenericUnsupported、
+  调非 const fn ConstFnCallUnsupported、方法/字段
+  ConstFnMethodUnsupported、宏 ConstFnMacroUnsupported、
+  路径 ConstFnPathUnsupported、? ConstFnTryUnsupported、
+  范围 ConstFnRangeUnsupported、字符串
+  ConstFnStringUnsupported、unsafe const fn
+  ConstFnUnsafeUnsupported、嵌套 const fn
+  ConstFnNestedUnsupported、impl/trait const fn 方法
+  ConstFnImplUnsupported（trait 声明仍
+  TraitConstFnUnsupported）、!int 操作数
+  ConstFnBitNotUnsupported（运行时 !var 读逻辑非的既有
+  偏差防 const/runtime 分歧；!bool/!字面量可）、const fn
+  作值 ConstFnValueUnsupported、const 数组调用
+  ConstArrayCallUnsupported、const 数组 pattern
+  ConstArrayPatternUnsupported、嵌套/浮点/引用元素
+  ConstArrayNestedUnsupported/ConstArrayFloatUnsupported/
+  ConstArrayElemUnsupported、长度不一致
+  ConstArrayLengthMismatch、const tuple
+  ConstTupleUnsupported、const mut ConstMutUnsupported、
+  重定义 ConstRedefinition、const 周期
+  ConstEvalCycleUnsupported、const 除零
+  ConstEvalDivZero、移位越界 ConstEvalShiftUnsupported。
+- 残余：const fn 内 loop/match（Rust 本可 const，此处
+  子集外）、聚合参数/返回、&[T] 参数、嵌套/impl const
+  fn、const 数组嵌套元素/字符串元素、static（仍
+  StaticUnsupported）、数组参数本身仍
+  ArrayParamUnsupported（const 数组作实参同拒）。
+## 批10 fam-cfg 已吃与残余（2027-01-03）
+
+已吃（探针 b10a-* 55 例，全量 1112/1112 真 SA check/run；
+demos 93_attrs_cfg / 55_derive_drop_unconfined 剥
+`@rattle_compat;` 与留头整文件均真 SA check 0 run 42）：
+- `#[cfg(pred)]` 三值求值（token 级，宏展开前后各一遍）：
+  `any()` 恒假剔除整个 item（fn/struct/enum/union/trait/
+  impl/mod/const/static/type/use/macro_rules/宏调用 item，
+  含 impl/trait 方法与宏生成 item；prescan 不登记，调被剔
+  fn 是 CallUndeclared）、`all()` 恒真只去属性留 item
+  （字段/参数/语句位同）、`any/all/not` 组合、多 `#[cfg]`
+  相与。未知叶（`target_os="linux"`/`feature="x"`/裸
+  `test` 等）不猜：结果被已知叶决定时用决定值
+  （`any(all(),target_os=..)` 真、`all(any(),target_os=..)`
+  假），未决定 `CfgUnsupported` 响亮拒。`cfg!(pred)` 同
+  求值降 bool 字面量 0/1。`#[allow]`/`#[must_use]` 批3
+  已吃，b10a-demo93 回归。
+- `#[unconfined]`/`#[total]` 证明面：擦除并在 sa3 输出
+  留记录注释（unproved 口径，同 contract 子句），不静默
+  吞；带参形 `#[total(..)]` AttributeUnsupported。
+- `#[derive(Drop)]` 仅 struct：擦除并记录注释。口径如实
+  登记：本子集 struct 字段全 i64 类标量（聚合/嵌套字段
+  struct_decl 响亮拒），扁平模型下运行时 drop 本是 no-op；
+  Drop trait、drop() 调用、drop 顺序**未建模**，不假装
+  支持 Drop 语义。`derive(Clone,Drop)` 中 Clone 照常登记。
+
+残余响亮拒绝（命名+行号）：
+- 未决定 cfg 谓词/畸形谓词/裸 `#[cfg]`：CfgUnsupported
+  （属性与 `cfg!` 同名）；`#[cfg_attr(..)]`
+  AttributeUnsupported。
+- 假 cfg 在非 item 位不剔除、上下文响亮拒：字段/语句
+  CfgUnsupported、enum 变体 EnumMalformed、match 臂
+  MatchPatternUnsupported、fn 参数 Expected。
+- `#[derive(Drop)]` 在 fn/enum/字段 AttributeUnsupported
+  （only on a struct）；`impl Drop for P` TraitUnknown；
+  `drop(p)` CallUndeclared；其他 derive trait
+  （Debug/Serialize/...）仍 AttributeUnsupported。
+- cfg item 范围识别限已知 item 形（见 rt2sa3.py 批10 节
+  头注释）；签名内 const 泛型 `{..}` 等罕见形可能误判
+  item 尾界，后续解析响亮报错不静默错译（登记）。

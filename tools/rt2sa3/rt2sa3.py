@@ -467,6 +467,53 @@ where-clause bounds, `+` bounds, bound-param field/return
 escape and `&G` bound params stay loud named rejects; see
 REJECTS.md batch9 section.
 
+batch10 fam-tuple (2027-01-03): scalar tuple flattening
+completed -- tuple literal as fn tail / if-match arm tail
+(agg_form_ahead claimed it only after the paren recursion
+before), tuple parameter (element slots in, by-value copy,
+literal/var/agg-call arguments), tuple struct
+`struct Jn(i32, bool);` (synthetic fields _0.._n-1 on the
+struct flattening: Jn(..) construction, .N read/write on
+var/temp/self/&Jn/&mut Jn, param/return/copy/assign/impl/
+derive/destructure shared with named structs; named-field
+access and Jn { .. } literal are loud), scalar tuple type
+alias `type Place = (i32, i32);` (let/param/return/
+destructure annotation, alias chains; container/float/ref
+elements stay TypeAliasUnsupported, &Place is
+BorrowContainerUnsupported), and struct update
+`Cfg { w: .., ..base }` (base = struct var / self / *self /
+literal / aggregate call, explicit fields win, one base
+only). Nested tuple, tuple/tuple-struct match patterns,
+trait/closure tuple parameters, tuple struct field/element
+of aggregate type stay loud named rejects.
+batch10 fam-cfg (2027-01-03): cfg / proof-surface attrs.
+#[cfg(pred)] and cfg!(pred) share one three-valued token-level
+evaluation: any() is false, all() is true, any/all/not compose;
+a bare name (test/debug_assertions), name = "value"
+(target_os/feature/...) or unknown fn-like predicate is UNKNOWN
+and never guessed -- a result determined despite an unknown
+leaf (any(all(), target_os = "linux")) is used, an undetermined
+one is CfgUnsupported loud. A false cfg strips the whole item
+(fn/struct/enum/union/trait/impl/mod/const/static/type/use/
+macro_rules/macro invocation, incl. impl/trait methods and
+macro-generated items) before macro expansion and again after
+it, so no prescan registers a stripped item (calling a stripped
+fn is CallUndeclared); a true cfg attr is dropped and the item
+kept (fields/params/statements too). A false cfg on a non-item
+(field/variant/arm/statement/param) is not stripped and rejects
+loudly in context. cfg!(pred) lowers to the bool literal 0/1.
+#[allow]/#[must_use] were already eaten (batch3, regression
+probes b10a-demo93). #[unconfined] / #[total] are proof surface:
+erased with a recorded comment in the sa3 output (unproved
+caliber, like contract clauses), argument forms loud.
+#[derive(Drop)] on a struct is erased-recorded the same way
+and ONLY that: fields in this subset are i64-class scalars, so
+runtime drop is a no-op in the flat model; the Drop trait,
+drop() and drop order are NOT modelled (impl Drop is
+TraitUnknown, derive(Drop) on fn/enum/field is
+AttributeUnsupported, other derive traits stay loud).
+cfg_attr stays AttributeUnsupported.
+
 Everything else is a LOUD named reject (Rt2Sa3Error, with line),
 never silently dropped or approximated. See REJECTS.md registry:
 ownership/Drop, exceptions, cap, defcache are NOT eaten by
@@ -1149,6 +1196,346 @@ def desugar_let_patterns(toks):
             return toks
 
 
+# ---------- batch10 fam-cfg: cfg / proof-surface attrs ----------
+# cfg predicates are evaluated three-valued at token level,
+# before macro expansion and again after it (generated items):
+# any() is false, all() is true, any/all/not compose; a bare
+# name (test, debug_assertions), a name = "value" pair
+# (target_os, feature, ...) or an unknown fn-like predicate is
+# UNKNOWN -- never guessed. A result determined despite an
+# unknown leaf (any(all(), target_os = "linux") is true,
+# all(any(), target_os = "linux") is false) is used; an
+# undetermined result is CfgUnsupported loud. Multiple #[cfg]
+# attrs on one item AND together the same way. A false cfg
+# strips the whole item (attr run + item) before any prescan
+# registers it, so a stripped fn/struct/enum/impl/trait/const/
+# static/type/use/mod/macro_rules/macro-invocation is invisible
+# exactly as in Rust (a call to a stripped fn is undeclared,
+# not resolved); a true cfg attr is dropped and the item kept
+# (also on fields/params/arms, where only the attr goes). A
+# false cfg on a non-item (field/variant/arm/statement/param)
+# is NOT stripped here: it reaches the parser and rejects
+# loudly (CfgUnsupported where skip_attrs_pub sees it).
+# cfg!(pred) is the same evaluation as a bool literal in
+# primary(). #[unconfined] / #[total] are proof surface:
+# erased with a recorded comment in the sa3 output (unproved
+# caliber, like contract clauses), never silently swallowed.
+# #[derive(Drop)] is erased-recorded the same way and ONLY
+# that: struct fields in this subset are i64-class scalars
+# (aggregate/nested fields reject in struct_decl), so the
+# runtime drop is a no-op in the flat model; the Drop trait,
+# drop() calls and drop order are NOT modelled (impl Drop is
+# TraitUnknown, drop(p) is CallUndeclared, both loud).
+_CFG_OPEN = {"(": ")", "[": "]", "{": "}"}
+_CFG_CLOSE = {")", "]", "}"}
+
+def _cfg_match(toks, i):
+    stack = [_CFG_OPEN[toks[i][0]]]
+    j = i + 1
+    while j < len(toks):
+        k = toks[j][0]
+        if k in _CFG_OPEN:
+            stack.append(_CFG_OPEN[k])
+        elif k in _CFG_CLOSE:
+            if k != stack[-1]:
+                return None
+            stack.pop()
+            if not stack:
+                return j
+        elif k == "EOF":
+            return None
+        j += 1
+    return None
+
+def _cfg_text(toks):
+    parts = []
+    for t in toks:
+        v = t[1]
+        if isinstance(v, bytes):
+            v = '"' + v.decode("utf-8", "replace") + '"'
+        parts.append(str(v))
+    return " ".join(parts)
+
+def _cfg_pred_value(toks, line):
+    """True / False / None (unknown leaf); a malformed
+    predicate is CfgUnsupported, never a guessed value."""
+    pos = [0]
+    def bad():
+        raise Rt2Sa3Error("CfgUnsupported", line,
+                          "malformed cfg predicate: " +
+                          _cfg_text(toks))
+    def parse():
+        if pos[0] >= len(toks) or toks[pos[0]][0] != "ID":
+            bad()
+        name = toks[pos[0]][1]
+        pos[0] += 1
+        if pos[0] < len(toks) and toks[pos[0]][0] == "=":
+            if name in ("any", "all", "not"):
+                bad()
+            pos[0] += 1
+            if pos[0] >= len(toks) or \
+                    toks[pos[0]][0] != "STR":
+                bad()
+            pos[0] += 1
+            return None
+        if pos[0] < len(toks) and toks[pos[0]][0] == "(":
+            pos[0] += 1
+            args = []
+            if pos[0] < len(toks) and toks[pos[0]][0] != ")":
+                while True:
+                    args.append(parse())
+                    if pos[0] < len(toks) and \
+                            toks[pos[0]][0] == ",":
+                        pos[0] += 1
+                        if pos[0] < len(toks) and \
+                                toks[pos[0]][0] == ")":
+                            break
+                        continue
+                    break
+            if pos[0] >= len(toks) or toks[pos[0]][0] != ")":
+                bad()
+            pos[0] += 1
+            if name == "any":
+                if any(a is True for a in args):
+                    return True
+                if all(a is False for a in args):
+                    return False
+                return None
+            if name == "all":
+                if any(a is False for a in args):
+                    return False
+                if all(a is True for a in args):
+                    return True
+                return None
+            if name == "not":
+                if len(args) != 1:
+                    bad()
+                return None if args[0] is None else not args[0]
+            return None
+        if name in ("any", "all", "not"):
+            bad()
+        return None
+    val = parse()
+    if pos[0] < len(toks) and toks[pos[0]][0] == ",":
+        pos[0] += 1
+    if pos[0] != len(toks):
+        bad()
+    return val
+
+def _cfg_attr_value(inner, line):
+    """inner = tokens inside #[ ... ] of a cfg attr."""
+    if len(inner) >= 3 and inner[1][0] == "(" and \
+            inner[-1][0] == ")" and \
+            _cfg_match(inner, 1) == len(inner) - 1:
+        return _cfg_pred_value(inner[2:-1], line)
+    raise Rt2Sa3Error("CfgUnsupported", line,
+                      "malformed #[cfg...]: #[" +
+                      _cfg_text(inner) + "]")
+
+def _cfg_group_end(toks, i):
+    close = _cfg_match(toks, i)
+    return None if close is None else close + 1
+
+def _cfg_semi_end(toks, i):
+    j = i
+    while toks[j][0] not in (";", "}", "EOF"):
+        if toks[j][0] in _CFG_OPEN:
+            j = _cfg_group_end(toks, j)
+            if j is None:
+                return None
+            continue
+        j += 1
+    return j + 1 if toks[j][0] == ";" else None
+
+def _cfg_block_end(toks, i):
+    # struct/enum/impl/trait/mod/...: the first top-level {
+    # is the body; a ; first is a bodyless declaration
+    j = i
+    while toks[j][0] not in ("{", ";", "}", "EOF"):
+        if toks[j][0] in ("(", "["):
+            j = _cfg_group_end(toks, j)
+            if j is None:
+                return None
+            continue
+        j += 1
+    if toks[j][0] == "{":
+        return _cfg_group_end(toks, j)
+    return j + 1 if toks[j][0] == ";" else None
+
+def _cfg_fn_end(toks, i):
+    j = i
+    while True:
+        while toks[j][0] not in ("{", ";", "}", "EOF"):
+            if toks[j][0] in ("(", "["):
+                j = _cfg_group_end(toks, j)
+                if j is None:
+                    return None
+                continue
+            j += 1
+        if toks[j][0] == ";":
+            return j + 1
+        if toks[j][0] != "{":
+            return None
+        # Rattle contract clause ensures/requires {..} sits
+        # before the body; skip it, keep looking for the body
+        if j > i and toks[j - 1][0] == "ID" and \
+                toks[j - 1][1] in ("ensures", "requires"):
+            j = _cfg_group_end(toks, j)
+            if j is None:
+                return None
+            continue
+        return _cfg_group_end(toks, j)
+
+def _cfg_generic_end(toks, i):
+    # top-level fallback extent: to the ; or just past a
+    # balanced block that ends the construct
+    j = i
+    while toks[j][0] not in (";", "}", "EOF"):
+        if toks[j][0] in _CFG_OPEN:
+            brace = toks[j][0] == "{"
+            j = _cfg_group_end(toks, j)
+            if j is None:
+                return None
+            if brace and toks[j][0] not in \
+                    (";", ".", ",", "=>", "?") and not (
+                    toks[j][0] == "ID" and toks[j][1] == "else"):
+                return j
+            continue
+        j += 1
+    return j + 1 if toks[j][0] == ";" else None
+
+def _cfg_item_end(toks, i, depth):
+    """End index (exclusive) of the item starting at i (just
+    past an attr run), or None when what follows is not a
+    recognised item (field/variant/arm/statement/param: a
+    false cfg there stays for the parser's loud reject)."""
+    j = i
+    if toks[j][0] == "ID" and toks[j][1] == "pub":
+        j += 1
+        if toks[j][0] == "(":
+            j = _cfg_group_end(toks, j)
+            if j is None:
+                return None
+    k = j
+    while toks[k][0] == "ID" and toks[k][1] in \
+            ("const", "async", "unsafe", "default"):
+        k += 1
+    if toks[k][0] == "ID" and toks[k][1] == "extern":
+        k += 1
+        if toks[k][0] == "STR":
+            k += 1
+    if toks[k][0] == "ID" and toks[k][1] == "fn":
+        return _cfg_fn_end(toks, k)
+    if toks[k][0] == "{" and k > j:
+        # extern {..} block (also unsafe/async/const block
+        # statement: the extent is the block either way)
+        return _cfg_group_end(toks, k)
+    t = toks[j]
+    if t[0] == "ID":
+        kw = t[1]
+        if kw in ("struct", "enum", "union", "trait", "impl",
+                  "mod", "ghost"):
+            return _cfg_block_end(toks, j)
+        if kw in ("const", "static", "type", "use"):
+            return _cfg_semi_end(toks, j)
+        if kw == "unsafe" and toks[j + 1][0] == "ID" and \
+                toks[j + 1][1] in ("impl", "trait"):
+            return _cfg_block_end(toks, j)
+        if kw == "extern":
+            return _cfg_semi_end(toks, j)  # extern crate ..;
+        if kw == "macro_rules" and toks[j + 1][0] == "!":
+            m = j + 2
+            if toks[m][0] == "ID":
+                m += 1
+            if toks[m][0] in _CFG_OPEN:
+                m = _cfg_group_end(toks, m)
+                if m is not None and toks[m][0] == ";":
+                    m += 1
+                return m
+            return None
+        # macro invocation item: path::name! group [;]
+        m = j
+        while toks[m][0] == "ID" and toks[m + 1][0] == "::" \
+                and toks[m + 2][0] == "ID":
+            m += 2
+        if toks[m][0] == "ID" and toks[m + 1][0] == "!" and \
+                toks[m + 2][0] in _CFG_OPEN:
+            m = _cfg_group_end(toks, m + 2)
+            if m is not None and toks[m][0] == ";":
+                m += 1
+            return m
+    if t[0] == "@":
+        return _cfg_semi_end(toks, j)
+    if depth == 0:
+        return _cfg_generic_end(toks, i)
+    return None
+
+def strip_cfg_items(toks):
+    # depth counts every delimiter kind: the generic top-level
+    # fallback in _cfg_item_end must not fire inside fn params
+    # or brackets, where brace depth alone is still 0
+    out, i, depth = [], 0, 0
+    while toks[i][0] != "EOF":
+        if toks[i][0] == "#" and toks[i + 1][0] == "[":
+            # one outer-attr run: #[..] #[..] ...
+            attrs, j = [], i
+            while toks[j][0] == "#" and toks[j + 1][0] == "[":
+                close = _cfg_match(toks, j + 1)
+                if close is None:
+                    break
+                inner = toks[j + 2:close]
+                name = inner[0][1] if inner and \
+                    inner[0][0] == "ID" else None
+                attrs.append((j, close + 1, name, inner,
+                              toks[j][2]))
+                j = close + 1
+            if not attrs:
+                out.append(toks[i])
+                i += 1
+                continue
+            cfg_attrs = [a for a in attrs if a[2] == "cfg"]
+            if not cfg_attrs:
+                out += toks[i:j]
+                i = j
+                continue
+            vals = [_cfg_attr_value(a[3], a[4])
+                    for a in cfg_attrs]
+            if any(v is False for v in vals):
+                combined = False
+            elif all(v is True for v in vals):
+                combined = True
+            else:
+                a = cfg_attrs[vals.index(None)]
+                raise Rt2Sa3Error(
+                    "CfgUnsupported", a[4],
+                    "#[cfg(" + _cfg_text(a[3][2:-1]) + ")] "
+                    "predicate value unknown in this "
+                    "transpiler (target_os/feature/test/... "
+                    "are not guessed)")
+            if combined:
+                for a in attrs:
+                    if a[2] != "cfg":
+                        out += toks[a[0]:a[1]]
+                i = j
+                continue
+            end = _cfg_item_end(toks, j, depth)
+            if end is None:
+                # false cfg on a non-item: keep the tokens,
+                # the parser rejects loudly in context
+                out += toks[i:j]
+                i = j
+                continue
+            i = end  # strip attr run + whole item
+            continue
+        if toks[i][0] in _CFG_OPEN:
+            depth += 1
+        elif toks[i][0] in _CFG_CLOSE:
+            depth -= 1
+        out.append(toks[i])
+        i += 1
+    out.append(toks[i])  # EOF
+    return out
+
 # ---------- batch7 fam-floatmacro: macro_rules! token expansion
 # Simple-form macro_rules (single/multi arm; $x:expr / $x:ident /
 # $x:literal / $x:ty / $x:tt; repetition $(...)* / + / ? with an
@@ -1776,6 +2163,688 @@ def expand_macros(toks):
     return toks
 
 
+
+class _ConstReturn(Exception):
+    def __init__(self, value):
+        self.value = value
+
+
+class _ConstEval:
+    """Token-level const evaluator (batch10 fam-const).
+
+    Values are (int, is_bool). `enabled=False` parses an untaken
+    if/&&/|| side: banned constructs, unknown names, arity and
+    literal index bounds still reject, but calls, const-item
+    evaluation, div-by-zero, shift range and mutations do not
+    fire (execution-path semantics, matching the runtime fn).
+    Env entries: [value, is_bool, mut] scalar, or
+    ["array", values_list, elem_bool, mut] local const/let array.
+    """
+
+    PREC = {"||": 0, "&&": 1, "==": 2, "!=": 2, "<": 3, "<=": 3,
+            ">": 3, ">=": 3, "|": 4, "^": 5, "&": 6, "<<": 7,
+            ">>": 7, "+": 8, "-": 8, "*": 9, "/": 9, "%": 9}
+
+    def __init__(self, parser, toks, env=None, fn_name=None):
+        self.p = parser
+        self.toks = list(toks) + [("EOF", "", toks[-1][2]
+                                    if toks else 0)]
+        self.i = 0
+        self.env = env if env is not None else [{}]
+        self.fn_name = fn_name
+        self.enabled = True
+
+    def peek(self, k=0):
+        return self.toks[min(self.i + k, len(self.toks) - 1)]
+
+    def next(self):
+        t = self.toks[self.i]
+        self.i += 1
+        return t
+
+    def accept(self, kind, val=None):
+        t = self.peek()
+        if t[0] == kind and (val is None or t[1] == val):
+            self.i += 1
+            return t
+        return None
+
+    def expect(self, kind):
+        t = self.next()
+        if t[0] != kind:
+            raise Rt2Sa3Error(
+                "ConstEvalSyntaxUnsupported", t[2],
+                f"expected {kind} got {t[1]!r} in const context")
+        return t
+
+    def err(self, name, tok, msg=""):
+        raise Rt2Sa3Error(name, tok[2], msg)
+
+    def lookup_env(self, name):
+        for sc in reversed(self.env):
+            if name in sc:
+                return sc[name]
+        return None
+
+    # ----- expressions -----
+    def expr(self, min_prec=0):
+        lhs = self.cast_level()
+        while True:
+            t = self.peek()
+            if t[0] not in self.PREC or self.PREC[t[0]] < min_prec:
+                return lhs
+            op = self.next()[0]
+            if op in ("&&", "||"):
+                take = bool(lhs[0]) if op == "&&" else not lhs[0]
+                saved = self.enabled
+                if not take:
+                    self.enabled = False
+                try:
+                    rhs = self.expr(self.PREC[op] + 1)
+                finally:
+                    self.enabled = saved
+                # &&/|| operands must be bool in Rust; the word
+                # model also accepts int truthiness at runtime,
+                # const context keeps the bool discipline only
+                # when a side is known bool-typed mismatch:
+                if lhs[1] != rhs[1] and self.enabled:
+                    # int && int is invalid Rust; bool && int too
+                    self.err("ConstEvalTypeUnsupported", t,
+                             f"{op} operands must both be bool")
+                if not lhs[1] and self.enabled:
+                    self.err("ConstEvalTypeUnsupported", t,
+                             f"{op} operands must be bool")
+                val = (bool(lhs[0]) and bool(rhs[0])) if op == "&&" \
+                    else (bool(lhs[0]) or bool(rhs[0]))
+                lhs = (1 if val else 0, True)
+                continue
+            rhs = self.expr(self.PREC[op] + 1)
+            lhs = self.binop(op, lhs, rhs, t)
+
+    def binop(self, op, a, b, t):
+        av, ab = a
+        bv, bb = b
+        if op in ("==", "!=", "<", "<=", ">", ">="):
+            if ab != bb and self.enabled:
+                self.err("ConstEvalTypeUnsupported", t,
+                         f"{op} between bool and int")
+            r = {"==": av == bv, "!=": av != bv, "<": av < bv,
+                 "<=": av <= bv, ">": av > bv,
+                 ">=": av >= bv}[op]
+            return (1 if r else 0, True)
+        if op in ("&", "|", "^") and ab and bb:
+            r = {"&": av & bv, "|": av | bv, "^": av ^ bv}[op]
+            return (r & 1, True)
+        if (ab or bb) and self.enabled:
+            self.err("ConstEvalTypeUnsupported", t,
+                     f"{op} on bool operand")
+        if op == "+":
+            r = av + bv
+        elif op == "-":
+            r = av - bv
+        elif op == "*":
+            r = av * bv
+        elif op in ("/", "%"):
+            if bv == 0:
+                if self.enabled:
+                    self.err("ConstEvalDivZero", t,
+                             "division by zero in const context")
+                r = 0
+            else:
+                q = abs(av) // abs(bv)
+                if (av < 0) != (bv < 0):
+                    q = -q
+                r = q if op == "/" else av - q * bv
+        elif op in ("<<", ">>"):
+            if bv < 0 or bv >= 64:
+                if self.enabled:
+                    self.err("ConstEvalShiftUnsupported", t,
+                             f"shift amount {bv} out of range")
+                r = 0
+            else:
+                r = av << bv if op == "<<" else av >> bv
+        elif op == "&":
+            r = av & bv
+        elif op == "|":
+            r = av | bv
+        elif op == "^":
+            r = av ^ bv
+        else:  # pragma: no cover
+            self.err("ConstEvalSyntaxUnsupported", t, op)
+        return (self.p._wrap_i64(r), False)
+
+    def cast_level(self):
+        v = self.unary()
+        while self.peek()[0] == "ID" and self.peek()[1] == "as":
+            self.next()
+            t = self.next()
+            if t[0] in ("&", "&&", "*"):
+                self.err("ConstEvalBorrowUnsupported", t,
+                         "cast to reference/pointer")
+            if t[0] != "ID":
+                self.err("ConstEvalCastUnsupported", t,
+                         "cast target not scalar")
+            target = self.p._resolve_alias(t[1])
+            if target in CAST_FLOAT:
+                self.err("FloatConstUnsupported", t,
+                         f"cast to {target} in const context")
+            if target == "bool":
+                v = (1 if v[0] else 0, True)
+            elif target in CAST_MASK:
+                v = (v[0] & CAST_MASK[target], False)
+            elif target in CAST_SIGN:
+                mask, sign = CAST_SIGN[target]
+                x = v[0] & mask
+                v = (x - (mask + 1) if x >= sign else x, False)
+            elif target in CAST_IDENTITY:
+                v = (self.p._wrap_i64(v[0]), False)
+            else:
+                self.err("ConstEvalCastUnsupported", t,
+                         f"cast to {t[1]} in const context")
+            if self.peek()[0] == "<":
+                self.err("ConstEvalCastUnsupported", t,
+                         "generic cast target")
+        return v
+
+    def unary(self):
+        t = self.peek()
+        if t[0] == "-":
+            self.next()
+            v = self.unary()
+            if v[1] and self.enabled:
+                self.err("ConstEvalTypeUnsupported", t, "-bool")
+            return (self.p._wrap_i64(-v[0]), False)
+        if t[0] == "!":
+            self.next()
+            v = self.unary()
+            if v[1]:
+                return (0 if v[0] else 1, True)
+            return (self.p._wrap_i64(~v[0]), False)
+        if t[0] in ("&", "&&", "*"):
+            self.err("ConstEvalBorrowUnsupported", t,
+                     "borrow/deref in const context")
+        return self.primary()
+
+    def primary(self):
+        t = self.next()
+        p = self.p
+        if t[0] == "INT":
+            return (p._wrap_i64(int(t[1])), False)
+        if t[0] == "FLOAT":
+            self.err("FloatConstUnsupported", t,
+                     "float literal in const context")
+        if t[0] in ("STR", "BSTR"):
+            self.err("StringConstUnsupported", t,
+                     "string literal in const context")
+        if t[0] == "(":
+            if self.peek()[0] == ")":
+                self.err("ConstEvalAggregateUnsupported", t,
+                         "unit value in const context")
+            v = self.expr()
+            if self.peek()[0] == ",":
+                self.err("ConstEvalAggregateUnsupported", t,
+                         "tuple value in const context")
+            self.expect(")")
+            return v
+        if t[0] == "{":
+            self.i -= 1
+            v = self.block()
+            if v is None:
+                self.err("ConstEvalBlockUnsupported", t,
+                         "block without tail value in const "
+                         "expression")
+            return v
+        if t[0] == "[":
+            self.err("ConstArrayValueUnsupported", t,
+                     "array literal as scalar const value")
+        if t[0] != "ID":
+            self.err("ConstEvalSyntaxUnsupported", t,
+                     f"unexpected {t[1]!r} in const context")
+        w = t[1]
+        if w == "true":
+            return (1, True)
+        if w == "false":
+            return (0, True)
+        if w == "if":
+            self.i -= 1
+            v, has_else = self.if_expr()
+            if not has_else or v is None:
+                self.err("ConstEvalIfUnsupported", t,
+                         "if without else as const value")
+            return v
+        if w in ("while", "loop", "for", "break", "continue"):
+            self.err("ConstEvalLoopUnsupported", t, w)
+        if w == "match":
+            self.err("ConstEvalMatchUnsupported", t, w)
+        if w in ("let", "const", "return", "else", "mut", "ref",
+                 "move", "unsafe", "dyn", "impl", "trait",
+                 "struct", "enum", "use", "mod", "async",
+                 "await", "static", "ghost", "union", "extern",
+                 "pub", "fn", "in", "as", "where", "crate",
+                 "super", "self", "Self"):
+            self.err("ConstEvalSyntaxUnsupported", t,
+                     f"{w} in const expression")
+        # path Enum::Variant
+        if self.peek()[0] == "::":
+            self.next()
+            var = self.expect("ID")
+            if w in p.enums and var[1] in p.enums[w]:
+                if p.variant_info(w, var[1])[1]:
+                    self.err("ConstEvalAggregateUnsupported", t,
+                             f"payload variant {w}::{var[1]}")
+                return (p.enums[w][var[1]], False)
+            self.err("ConstEvalPathUnsupported", t,
+                     f"{w}::{var[1]} in const context")
+        entry = self.lookup_env(w)
+        # local / top const array index or .len()/.is_empty()
+        arr = None
+        if entry is not None and entry[0] == "array":
+            arr = (entry[1], entry[2])
+        elif entry is None and not p._const_shadowed(w) and \
+                w in p.const_arrays:
+            info = p.const_arrays[w]
+            arr = (info["values"], info["elem_bool"])
+        elif entry is None and p._is_local_const(w):
+            base = p.lookup_local(w)
+            if base in p.const_array_bases:
+                vals, eb = p.const_array_bases[base]
+                arr = (vals, eb)
+        if arr is not None:
+            if self.peek()[0] == "[":
+                self.next()
+                idx = self.expr()
+                self.expect("]")
+                if idx[1] and self.enabled:
+                    self.err("ConstEvalTypeUnsupported", t,
+                             "bool array index")
+                values, elem_bool = arr
+                if not 0 <= idx[0] < len(values):
+                    self.err("ConstArrayIndexOutOfBounds", t,
+                             f"{w}[{idx[0]}] of {len(values)}")
+                return (values[idx[0]], elem_bool)
+            if self.peek()[0] == "." and \
+                    self.peek(1)[1] in ("len", "is_empty"):
+                self.next()
+                meth = self.next()[1]
+                self.expect("(")
+                self.expect(")")
+                if meth == "len":
+                    return (len(arr[0]), False)
+                return (1 if not arr[0] else 0, True)
+            if self.peek()[0] == ".":
+                self.err("ConstEvalMethodUnsupported", t,
+                         f"{w}. method in const context")
+            self.err("ConstArrayValueUnsupported", t,
+                     f"const array {w} as scalar value")
+        if self.peek()[0] == "(":
+            return self.call(w, t, entry)
+        if self.peek()[0] == "[":
+            self.err("ConstEvalIndexUnsupported", t,
+                     f"index of non-const-array {w}")
+        if self.peek()[0] == ".":
+            self.err("ConstEvalMethodUnsupported", t,
+                     f"{w}. method/field in const context")
+        if self.peek()[0] == "{":
+            self.err("ConstEvalAggregateUnsupported", t,
+                     f"struct literal {w} in const context")
+        if self.peek()[0] == "!" and self.peek(1)[0] in \
+                ("(", "[", "{"):
+            self.err("ConstEvalMacroUnsupported", t, w + "!")
+        if entry is not None:
+            return (entry[0], entry[1])
+        if p._is_local_const(w) and w in p.const_vals:
+            return (p.const_vals[w], w in p.const_bool_vals)
+        if not p._const_shadowed(w) and w in p.const_items:
+            if not self.enabled:
+                info = p.const_items[w]
+                if info["value"] is not None:
+                    return info["value"]
+                kind, extra = p._const_scalar_type(info["annot"])
+                return (0, bool(extra) if kind == "scalar"
+                        else False)
+            return p._eval_const_item(w, t[2])
+        if not p._const_shadowed(w) and w in p.const_fns:
+            self.err("ConstFnValueUnsupported", t,
+                     f"const fn {w} as value")
+        if w in p.variant_of and not p._const_shadowed(w):
+            ename, tag = p.variant_of[w]
+            if p.is_payload_enum(ename):
+                self.err("ConstEvalAggregateUnsupported", t,
+                         f"payload variant {w}")
+            return (tag, False)
+        self.err("ConstEvalUnknownName", t,
+                 f"{w} is not a const value")
+
+    def call(self, w, t, entry):
+        p = self.p
+        self.expect("(")
+        args = []
+        if self.peek()[0] != ")":
+            while True:
+                args.append(self.expr())
+                if not self.accept(","):
+                    break
+                if self.peek()[0] == ")":
+                    break
+        self.expect(")")
+        if entry is not None or p._const_shadowed(w):
+            self.err("ConstFnCallUnsupported", t,
+                     f"call of shadowed/local {w} in const context")
+        if w not in p.const_fns:
+            if w in p.fns or w in p.generic_fns:
+                self.err("ConstCallUnsupported", t,
+                         f"call to non-const fn {w} in const "
+                         "context")
+            self.err("ConstEvalUnknownName", t,
+                     f"call to unknown {w} in const context")
+        info = p.const_fns[w]
+        params = info["params"] or []
+        if len(args) != len(params):
+            self.err("ConstFnArityUnsupported", t,
+                     f"{w} takes {len(params)} args, "
+                     f"got {len(args)}")
+        for (pname, pbool, _mut), arg in zip(params, args):
+            if pbool != arg[1] and self.enabled:
+                self.err("ConstFnTypeMismatch", t,
+                         f"{w}({pname}) bool/int mismatch")
+        if not self.enabled:
+            return (0, info["ret_bool"])
+        return p._call_const_fn(w, args, t[2])
+
+    def if_expr(self):
+        """Parse if/else-if/else; return (value|None, has_else).
+        Untaken branches parse with enabled=False."""
+        self.expect("ID")  # if
+        cond = self.expr()
+        if not cond[1] and self.enabled:
+            # int condition: runtime word model accepts != 0;
+            # Rust requires bool. Known-int literal/local is a
+            # type error worth naming; unknown-bool dummy from
+            # a skipped call keeps ret_bool, so this is exact.
+            self.err("ConstEvalTypeUnsupported", self.peek(),
+                     "if condition must be bool")
+        take = bool(cond[0]) and self.enabled
+        saved = self.enabled
+        self.enabled = take
+        try:
+            then_v = self.block()
+        finally:
+            self.enabled = saved
+        if self.peek()[0] == "ID" and self.peek()[1] == "else":
+            self.next()
+            if self.peek()[0] == "ID" and self.peek()[1] == "if":
+                self.enabled = saved and not take
+                try:
+                    else_v, has_else = self.if_expr()
+                finally:
+                    self.enabled = saved
+                return (then_v if take else else_v), has_else
+            self.enabled = saved and not take
+            try:
+                else_v = self.block()
+            finally:
+                self.enabled = saved
+            return (then_v if take else else_v), True
+        return (then_v if take else None), False
+
+    # ----- blocks / statements -----
+    def block(self):
+        self.expect("{")
+        self.env.append({})
+        try:
+            return self.block_stmts()
+        finally:
+            self.env.pop()
+
+    def block_stmts(self):
+        """Statements until } (consumed) or EOF; tail value or
+        None. Used for fn body (no braces in span) and blocks."""
+        while True:
+            t = self.peek()
+            if t[0] == "}":
+                self.next()
+                return None
+            if t[0] == "EOF":
+                return None
+            if t[0] == ";":
+                self.next()
+                continue
+            v, is_tail = self.stmt()
+            if is_tail:
+                # tail must end the block
+                t2 = self.peek()
+                if t2[0] == "}":
+                    self.next()
+                    return v
+                if t2[0] == "EOF":
+                    return v
+                self.err("ConstEvalSyntaxUnsupported", t2,
+                         "statement after tail expression")
+
+    def stmt(self):
+        """Returns (value|None, is_tail)."""
+        t = self.peek()
+        p = self.p
+        if t[0] == "ID" and t[1] in ("let", "const"):
+            self.next()
+            is_const = t[1] == "const"
+            mut = False
+            if self.peek()[1] == "mut":
+                if is_const:
+                    self.err("ConstMutUnsupported", t, "const mut")
+                mut = True
+                self.next()
+            if self.peek()[0] == "ID" and self.peek()[1] == "fn":
+                self.err("ConstFnNestedUnsupported", t,
+                         "nested const fn")
+            name_tok = self.next()
+            if name_tok[0] != "ID" or name_tok[1] in KEYWORDS:
+                self.err("ConstFnPatternUnsupported", name_tok,
+                         "let/const pattern in const fn")
+            annot = []
+            if self.accept(":"):
+                start, depth = self.i, 0
+                while True:
+                    k = self.peek()[0]
+                    if k in ("(", "[", "<"):
+                        depth += 1
+                    elif k in (")", "]", ">"):
+                        depth -= 1
+                    elif depth == 0 and k in ("=", ";", "}"):
+                        break
+                    elif k == "EOF":
+                        break
+                    self.next()
+                annot = self.toks[start:self.i]
+            if not self.accept("="):
+                self.err("ConstFnLetUnsupported", t,
+                         "let without initializer in const fn")
+            # array copy initializer: let b = A; / let b = a;
+            if self.peek()[0] == "ID" and self.peek(1)[0] == ";":
+                src = self.peek()[1]
+                arr = None
+                entry = self.lookup_env(src)
+                if entry is not None and entry[0] == "array":
+                    arr = (entry[1], entry[2])
+                elif entry is None and src in p.const_arrays and \
+                        not p._const_shadowed(src):
+                    info = p.const_arrays[src]
+                    arr = (info["values"], info["elem_bool"])
+                if arr is not None:
+                    self.next(); self.expect(";")
+                    if annot:
+                        alen, abool = p._const_array_annot(
+                            annot, t[2], name_tok[1])
+                        p._check_const_array_annot(
+                            arr[0], arr[1], alen, abool, t[2],
+                            name_tok[1])
+                    self.env[-1][name_tok[1]] = [
+                        "array", list(arr[0]), arr[1], mut]
+                    return None, False
+            # array literal / repeat initializer
+            if self.peek()[0] == "[" and \
+                    self._array_init_ahead():
+                init_start = self.i
+                end = self._span_end_here()
+                init = self.toks[init_start:end]
+                self.i = end
+                self.expect(";")
+                annot_len, annot_bool = None, None
+                if annot:
+                    annot_len, annot_bool = \
+                        p._const_array_annot(annot, t[2],
+                                             name_tok[1])
+                values, elem_bool = p._eval_const_array_init(
+                    init, annot_len, annot_bool, t[2],
+                    name_tok[1], eval_env=self)
+                self.env[-1][name_tok[1]] = [
+                    "array", list(values), elem_bool, mut]
+                return None, False
+            v = self.expr()
+            self.expect(";")
+            if annot:
+                kind, extra = p._const_scalar_type(annot)
+                if kind == "float":
+                    self.err("ConstFnFloatUnsupported", t,
+                             f"{name_tok[1]}: {extra}")
+                if kind == "borrow":
+                    self.err("ConstFnBorrowUnsupported", t,
+                             name_tok[1])
+                if kind not in ("scalar", "enum"):
+                    self.err("ConstFnTypeUnsupported", t,
+                             f"{name_tok[1]}: non-scalar local")
+                want_bool = bool(extra) if kind == "scalar" \
+                    else False
+                if want_bool != v[1] and self.enabled:
+                    self.err("ConstEvalTypeMismatch", t,
+                             f"{name_tok[1]} bool/int mismatch")
+            self.env[-1][name_tok[1]] = [v[0], v[1], mut]
+            return None, False
+        if t[0] == "ID" and t[1] == "return":
+            self.next()
+            if self.accept(";"):
+                self.err("ConstFnNoReturn", t,
+                         "bare return in scalar const fn")
+            v = self.expr()
+            self.accept(";")
+            if self.enabled:
+                raise _ConstReturn(v)
+            return None, False
+        if t[0] == "ID" and t[1] == "if":
+            v, has_else = self.if_expr()
+            if self.accept(";"):
+                return None, False
+            if self.peek()[0] in ("}", "EOF"):
+                return (v, True) if has_else else (None, True)
+            # block-like statement: no semicolon required
+            return None, False
+        if t[0] == "ID" and t[1] in ("while", "loop", "for",
+                                      "break", "continue"):
+            self.err("ConstEvalLoopUnsupported", t, t[1])
+        if t[0] == "ID" and t[1] == "match":
+            self.err("ConstEvalMatchUnsupported", t, t[1])
+        # assignment: name op= expr ; / name[idx] op= expr ;
+        if t[0] == "ID" and self.peek(1)[0] in \
+                ("=", "+=", "-=", "*=", "/=", "%=", "&=", "|=",
+                 "^=", "<<=", ">>="):
+            name = self.next()[1]
+            op = self.next()[0]
+            entry = self.lookup_env(name)
+            if entry is None or entry[0] == "array":
+                self.err("ConstEvalAssignUnsupported", t,
+                         f"assign to non-local {name}")
+            if not entry[2]:
+                self.err("ConstEvalImmutableAssign", t, name)
+            v = self.expr()
+            self.expect(";")
+            if op != "=":
+                v = self.binop(op[:-1], (entry[0], entry[1]), v, t)
+            if v[1] != entry[1] and self.enabled:
+                self.err("ConstEvalTypeMismatch", t,
+                         f"{name} bool/int mismatch")
+            if self.enabled:
+                entry[0] = v[0]
+            return None, False
+        if t[0] == "ID" and self.peek(1)[0] == "[":
+            # possible local array element assignment; look
+            # ahead past the matching ] for an assign op
+            save = self.i
+            depth, j = 0, self.i + 1
+            while j < len(self.toks):
+                k = self.toks[j][0]
+                if k == "[":
+                    depth += 1
+                elif k == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if self.toks[j + 1][0] in \
+                    ("=", "+=", "-=", "*=", "/=", "%=", "&=",
+                     "|=", "^=", "<<=", ">>="):
+                name = self.next()[1]
+                entry = self.lookup_env(name)
+                if entry is None or entry[0] != "array":
+                    self.err("ConstEvalAssignUnsupported", t,
+                             f"index assign to {name} "
+                             "(const array is read-only)")
+                if not entry[3]:
+                    self.err("ConstEvalImmutableAssign", t, name)
+                self.expect("[")
+                idx = self.expr()
+                self.expect("]")
+                op = self.next()[0]
+                v = self.expr()
+                self.expect(";")
+                values = entry[1]
+                if not 0 <= idx[0] < len(values):
+                    self.err("ConstArrayIndexOutOfBounds", t,
+                             f"{name}[{idx[0]}] of {len(values)}")
+                if op != "=":
+                    v = self.binop(op[:-1],
+                                   (values[idx[0]], entry[2]),
+                                   v, t)
+                if v[1] != entry[2] and self.enabled:
+                    self.err("ConstEvalTypeMismatch", t,
+                             f"{name}[..] bool/int mismatch")
+                if self.enabled:
+                    values[idx[0]] = v[0]
+                return None, False
+            self.i = save
+        # expression statement / tail
+        block_like = t[0] == "{"
+        v = self.expr()
+        if self.accept(";"):
+            return None, False
+        if self.peek()[0] in ("}", "EOF"):
+            return v, True
+        if block_like:
+            return None, False
+        self.err("ConstEvalSyntaxUnsupported", self.peek(),
+                 "expected ; in const block")
+
+    def _array_init_ahead(self):
+        """At [: array literal/repeat spanning to a following ;
+        (vs an index expression [..][0] scalar shape)."""
+        end = self._span_end_here()
+        return self.toks[end][0] == ";"
+
+    def _span_end_here(self):
+        depth, j = 0, self.i
+        while j < len(self.toks):
+            k = self.toks[j][0]
+            if k in ("(", "[", "{"):
+                depth += 1
+            elif k in (")", "]", "}"):
+                depth -= 1
+                if depth == 0:
+                    return j + 1
+            elif k == "EOF":
+                break
+            j += 1
+        return j
+
+
 class Parser:
     def __init__(self, toks):
         self.toks, self.i = toks, 0
@@ -1800,6 +2869,19 @@ class Parser:
         self.no_struct_lit = False  # inside if/while cond (block brace)
         self.consts = set()    # const names seen (pattern case vs binding)
         self.const_vals = {}   # const name -> int value when literal
+        # batch10 fam-const: const fn registry (scalar params/ret,
+        # ordinary-fn emission for runtime calls + token-level
+        # const evaluator for const contexts), top-level const
+        # items (raw initializer spans, lazily evaluated) and
+        # const arrays (folded values; sa3 const slots base_i).
+        self.const_fns = {}    # name -> dict(params, ret, body...)
+        self.const_items = {}  # name -> dict(annot, init, value)
+        self.const_arrays = {}  # name -> dict(base, values, ...)
+        self.const_array_bases = {}  # local const-array base -> values
+        self.const_bool_vals = set()  # const names known bool
+        self.local_const_bindings = set()  # (id(scope), name)
+        self._const_eval_stack = []  # const item names evaluating
+        self._const_call_stack = []  # const fn names evaluating
         self.ctx = []          # ('loop',) | ('match', flag-or-None)
         self.arm_tail = None   # {result, has_value} in a match arm block
         self.match_count = 0
@@ -1809,6 +2891,15 @@ class Parser:
         self.binding_kinds = []  # [{name: plain|for_immut|for_mut}]
         # batch3 state
         self.aliases = {}      # type alias -> target type name
+        # batch10 fam-tuple: type Place = (i32, i32); scalar
+        # tuple alias -> arity (ty() returns ("tuple", arity),
+        # so let/param/return ride the tuple flattening);
+        # struct Jn(i32, bool); tuple struct -> arity, also in
+        # self.structs with synthetic fields _0.._n-1 so param/
+        # return/copy/impl ride the struct flattening and only
+        # construction Jn(..) / .N access are tuple-shaped.
+        self.tuple_aliases = {}
+        self.tuple_structs = {}
         self.tuples = {}       # agg base -> arity
         self.arrays = {}       # agg base -> length
         self.agg_mut = {}      # agg base -> bool
@@ -2232,6 +3323,11 @@ class Parser:
     def lookup_agg(self, name):
         emitted = self.lookup_local(name)
         if emitted is None:
+            # batch10: top-level const array (no local shadow):
+            # its base slots are sa3 consts, read-only agg.
+            info = self.const_arrays.get(name)
+            if info is not None and info.get("values") is not None:
+                return info["base"], "array", len(info["values"])
             return None, None, None
         if emitted in self.tuples:
             return emitted, "tuple", self.tuples[emitted]
@@ -2324,6 +3420,1046 @@ class Parser:
         pre.append(f" let {trap} = 1 / 0")
         pre.append("}")
         return f"({res} + 0)"
+
+
+    # ---------- batch10 fam-const: const fn + const array ----------
+    # const fn (scalar params/return) is emitted as an ordinary
+    # fn for runtime calls; const contexts (const initializer,
+    # array length, const array elements) fold through the
+    # token-level evaluator below. Execution-path semantics:
+    # if/&&/|| untaken sides are parsed and checked for banned
+    # constructs but not evaluated (dead div-by-zero does not
+    # fire, matching the runtime fn). Values are i64 words with
+    # wrap, same caliber as the rest of the transpiler (scalar
+    # widths are erased except explicit `as` casts); bool is
+    # tracked separately so !true / comparisons stay 0/1-exact.
+    # Recursion (direct or mutual), loops, match, float,
+    # borrow, aggregate/method/macro/closure shapes in a const
+    # fn are loud named rejects even if only called at runtime.
+    # A const array folds to values; top-level slots are sa3
+    # consts (base_i) so literal/variable index, .len(), for,
+    # copy and slice snapshot ride the existing array machinery
+    # read-only (agg_mut False: index/whole writes reject).
+    CONST_ARRAY_CAP = 1024
+
+    @staticmethod
+    def _wrap_i64(v):
+        v &= (1 << 64) - 1
+        return v - (1 << 64) if v >= (1 << 63) else v
+
+    def _is_local_const(self, name):
+        for sc in reversed(self.scopes):
+            if name in sc:
+                return (id(sc), name) in self.local_const_bindings
+        return False
+
+    def _const_shadowed(self, name):
+        """A local binding that is not a local const shadows any
+        top-level const fn/item/array of the same name."""
+        return self.lookup_local(name) is not None and \
+            not self._is_local_const(name)
+
+    def _const_scalar_type(self, toks):
+        """Classify a type token span for const fn/item use.
+        Returns ('scalar', is_bool) | ('enum', name) |
+        ('float', name) | ('borrow', None) | ('other', None)."""
+        vals = [t[1] for t in toks]
+        if not vals:
+            return "other", None
+        if vals[0] in ("&", "&&") or vals[0] == "*":
+            return "borrow", None
+        if len(vals) == 1:
+            target = self._resolve_alias(vals[0])
+            if target in CAST_FLOAT:
+                return "float", target
+            if target in TYPES:
+                return "scalar", target == "bool"
+            if target in self.enums and \
+                    target not in self.payload_enums:
+                return "enum", target
+        return "other", None
+
+    def _split_top_commas(self, toks):
+        parts, depth, start = [], 0, 0
+        for i, t in enumerate(toks):
+            k = t[0]
+            if k in ("(", "[", "{", "<"):
+                depth += 1
+            elif k in (")", "]", "}", ">"):
+                depth -= 1
+            elif k == ">>":
+                depth -= 2
+            elif k == "<<" :
+                depth += 2
+            elif k == "," and depth == 0:
+                parts.append(toks[start:i]); start = i + 1
+        parts.append(toks[start:])
+        return [p for p in parts if p]
+
+    def prescan_consts(self):
+        """Register top-level const fn / const items / const
+        arrays (raw spans) before item parsing, so const
+        contexts resolve order-free. Validates const fns,
+        evaluates const arrays, silently evaluates scalar const
+        items (errors stay for the item path / demand site)."""
+        toks = self.toks
+        self._ordinary_fn_names = set()
+        i, brace = 0, 0
+        while i < len(toks):
+            t = toks[i]
+            if t[0] == "{":
+                brace += 1; i += 1; continue
+            if t[0] == "}":
+                brace -= 1; i += 1; continue
+            if brace != 0 or t[0] != "ID":
+                i += 1; continue
+            # unsafe const fn / const unsafe fn at top level
+            if i + 2 < len(toks) and (
+                    (t[1] == "unsafe" and toks[i + 1][1] == "const"
+                     and toks[i + 2][1] == "fn") or
+                    (t[1] == "const" and toks[i + 1][1] == "unsafe"
+                     and toks[i + 2][1] == "fn")):
+                raise Rt2Sa3Error(
+                    "ConstFnUnsafeUnsupported", t[2],
+                    "unsafe const fn not modelled")
+            if t[1] == "fn" and i + 1 < len(toks) and \
+                    toks[i + 1][0] == "ID":
+                fname = toks[i + 1][1]
+                if fname in self.const_fns or \
+                        fname in self.const_items or \
+                        fname in self.const_arrays:
+                    raise Rt2Sa3Error("ConstRedefinition",
+                                      t[2], fname)
+                self._ordinary_fn_names.add(fname)
+                i += 1; continue
+            if t[1] != "const":
+                i += 1; continue
+            nxt = toks[i + 1] if i + 1 < len(toks) else t
+            if nxt[0] == "ID" and nxt[1] == "fn":
+                i = self._prescan_const_fn(i)
+                continue
+            if nxt[0] == "ID" and nxt[1] not in KEYWORDS:
+                i = self._prescan_const_item(i)
+                continue
+            i += 1
+        # unannotated copy of a later-defined const array:
+        # const B = A; const A: [i32; 2] = [1, 2];
+        moved = True
+        while moved:
+            moved = False
+            for name, info in list(self.const_items.items()):
+                init = info["init"]
+                if not info["annot"] and len(init) == 1 and \
+                        init[0][0] == "ID" and \
+                        init[0][1] in self.const_arrays:
+                    del self.const_items[name]
+                    base = f"__rt_constarr_{name}"
+                    k = 1
+                    while base in self.all_ids or \
+                            base in self.arrays:
+                        k += 1
+                        base = f"__rt_constarr_{name}_{k}"
+                    self.const_arrays[name] = {
+                        "line": info["line"], "init": init,
+                        "base": base, "annot_len_toks": None,
+                        "annot_elem_bool": None, "values": None,
+                        "elem_bool": False, "slots_emitted": False}
+                    moved = True
+        for name in list(self.const_fns):
+            self._validate_const_fn(name, scan=False)
+        for name, info in self.const_fns.items():
+            self._scan_const_fn_body(name, info)
+        self._check_const_fn_cycles()
+        # evaluate const arrays in dependency order (elements /
+        # copy source may reference a later-defined const array)
+        pending = dict(self.const_arrays)
+        while pending:
+            progressed = False
+            for name, info in list(pending.items()):
+                deps = {t[1] for t in info["init"]
+                        if t[0] == "ID" and
+                        t[1] in self.const_arrays and t[1] != name}
+                if any(self.const_arrays[d]["values"] is None
+                       for d in deps):
+                    continue
+                values, elem_bool = self._eval_const_array_init(
+                    info["init"], info.get("annot_len_toks"),
+                    info.get("annot_elem_bool"), info["line"],
+                    name)
+                info["values"] = values
+                info["elem_bool"] = elem_bool
+                self.arrays[info["base"]] = len(values)
+                self.agg_mut[info["base"]] = False
+                self.consts.add(name)
+                del pending[name]
+                progressed = True
+            if not progressed:
+                name = next(iter(pending))
+                raise Rt2Sa3Error(
+                    "ConstEvalCycleUnsupported",
+                    pending[name]["line"],
+                    f"const array cycle involving {name}")
+        for name in list(self.const_items):
+            self.consts.add(name)
+            try:
+                self._eval_const_item(name)
+            except Rt2Sa3Error:
+                pass  # item path / demand site raises loudly
+
+    def _const_name_free(self, name_tok):
+        name = name_tok[1]
+        if name in self.const_fns or name in self.const_items or \
+                name in self.const_arrays or \
+                name in self.structs or name in self.enums or \
+                name in getattr(self, "_ordinary_fn_names", ()):
+            raise Rt2Sa3Error("ConstRedefinition", name_tok[2], name)
+
+    def _prescan_const_fn(self, i):
+        toks = self.toks
+        line = toks[i][2]
+        name_tok = toks[i + 2]
+        if name_tok[0] != "ID":
+            return i + 2  # item path raises Expected
+        name = name_tok[1]
+        self._const_name_free(name_tok)
+        j = i + 3
+        generic = j < len(toks) and toks[j][0] == "<"
+        if generic:
+            depth = 0
+            while j < len(toks):
+                k = toks[j][0]
+                if k == "<":
+                    depth += 1
+                elif k == ">":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1; break
+                elif k == ">>":
+                    depth -= 2
+                    if depth <= 0:
+                        j += 1; break
+                j += 1
+        params = []
+        if j < len(toks) and toks[j][0] == "(":
+            close = self._span_end(j) - 1
+            inner = toks[j + 1:close]
+            for part in self._split_top_commas(inner):
+                params.append(part)
+            j = close + 1
+        ret_toks = []
+        if j < len(toks) and toks[j][0] == "->":
+            j += 1
+            start = j
+            depth = 0
+            while j < len(toks):
+                k = toks[j][0]
+                if k in ("(", "[", "<"):
+                    depth += 1
+                elif k in (")", "]", ">"):
+                    depth -= 1
+                elif depth == 0 and (k in ("{", ";") or
+                                     (toks[j][0] == "ID" and
+                                      toks[j][1] in
+                                      ("requires", "ensures"))):
+                    break
+                j += 1
+            ret_toks = toks[start:j]
+        # contract clauses are ghost: skip their brace spans
+        while j < len(toks) and toks[j][0] == "ID" and \
+                toks[j][1] in ("requires", "ensures"):
+            j += 1
+            if j < len(toks) and toks[j][0] == "{":
+                j = self._span_end(j)
+        body, has_body = [], False
+        if j < len(toks) and toks[j][0] == "{":
+            end = self._span_end(j)
+            body = toks[j + 1:end - 1]
+            has_body = True
+            j = end
+        elif j < len(toks) and toks[j][0] == ";":
+            j += 1
+        self.const_fns[name] = {
+            "line": line, "param_parts": params,
+            "ret_toks": ret_toks, "body": body,
+            "generic": generic, "has_body": has_body,
+            "params": None, "ret_bool": False}
+        return j
+
+    def _prescan_const_item(self, i):
+        toks = self.toks
+        line = toks[i][2]
+        name_tok = toks[i + 1]
+        name = name_tok[1]
+        j = i + 2
+        annot = []
+        if j < len(toks) and toks[j][0] == ":":
+            j += 1
+            start, depth = j, 0
+            while j < len(toks):
+                k = toks[j][0]
+                if k in ("(", "[", "<"):
+                    depth += 1
+                elif k in (")", "]", ">"):
+                    depth -= 1
+                elif k == ">>":
+                    depth -= 2
+                elif depth == 0 and k in ("=", ";"):
+                    break
+                elif depth <= 0 and k in (">=", ">>="):
+                    # Vec<i64>= .. / Option<Vec<i64>>= .. lexing
+                    break
+                j += 1
+            annot = toks[start:j]
+        if j >= len(toks) or toks[j][0] not in ("=", ">=", ">>="):
+            return i + 2  # item path raises Expected
+        j += 1
+        start, depth = j, 0
+        while j < len(toks):
+            k = toks[j][0]
+            if k in ("(", "[", "{"):
+                depth += 1
+            elif k in (")", "]", "}"):
+                depth -= 1
+            elif k == ";" and depth == 0:
+                break
+            elif k == "EOF":
+                break
+            j += 1
+        init = toks[start:j]
+        self._const_name_free(name_tok)
+        # array annotation [elem; len] ?
+        annot_len_toks, annot_elem_bool, is_array = None, None, False
+        if annot and annot[0][0] == "[" and \
+                self._span_end_at(annot, 0) == len(annot):
+            semi, depth = None, 0
+            for k, t in enumerate(annot):
+                if t[0] in ("(", "[", "{", "<"):
+                    depth += 1
+                elif t[0] in (")", "]", "}", ">"):
+                    depth -= 1
+                elif t[0] == ";" and depth == 1:
+                    semi = k; break
+            if semi is not None:
+                is_array = True
+                elem_toks = annot[1:semi]
+                annot_len_toks = annot[semi + 1:-1]
+                ekind, einfo = self._const_scalar_type(elem_toks)
+                if ekind == "float":
+                    raise Rt2Sa3Error(
+                        "ConstArrayFloatUnsupported", line,
+                        f"{name}: [{einfo}; ..] const array")
+                if ekind == "borrow":
+                    raise Rt2Sa3Error(
+                        "ConstArrayElemUnsupported", line,
+                        f"{name}: reference element")
+                if ekind == "scalar":
+                    annot_elem_bool = einfo
+                elif ekind == "enum":
+                    annot_elem_bool = False
+                else:
+                    raise Rt2Sa3Error(
+                        "ConstArrayElemUnsupported", line,
+                        f"{name}: element type not scalar/enum")
+        elif not annot and self._const_array_init_shape(init):
+            is_array = True
+        if is_array:
+            base = f"__rt_constarr_{name}"
+            k = 1
+            while base in self.all_ids or base in self.arrays:
+                k += 1
+                base = f"__rt_constarr_{name}_{k}"
+            self.const_arrays[name] = {
+                "line": line, "init": init, "base": base,
+                "annot_len_toks": annot_len_toks,
+                "annot_elem_bool": annot_elem_bool,
+                "values": None, "elem_bool": False,
+                "slots_emitted": False}
+        else:
+            self.const_items[name] = {
+                "line": line, "annot": annot, "init": init,
+                "value": None}
+        return j + 1 if j < len(toks) and toks[j][0] == ";" else j
+
+    @staticmethod
+    def _span_end_at(toks, open_idx):
+        close = {"(": ")", "{": "}", "[": "]"}[toks[open_idx][0]]
+        depth, i = 0, open_idx
+        while i < len(toks):
+            if toks[i][0] == toks[open_idx][0]:
+                depth += 1
+            elif toks[i][0] == close:
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+        return len(toks)
+
+    def _const_array_init_shape(self, init):
+        """No-annotation const initializer that is an array
+        literal / repeat / copy of a const array."""
+        if not init:
+            return False
+        if init[0][0] == "[" and \
+                self._span_end_at(init, 0) == len(init):
+            return True
+        if len(init) == 1 and init[0][0] == "ID" and \
+                init[0][1] in self.const_arrays:
+            return True
+        return False
+
+    def _validate_const_fn(self, name, scan=True):
+        info = self.const_fns[name]
+        line = info["line"]
+        if info["generic"]:
+            raise Rt2Sa3Error("ConstFnGenericUnsupported", line,
+                              name + "<...>")
+        if not info["has_body"]:
+            raise Rt2Sa3Error("ConstFnBodyUnsupported", line,
+                              name + ": declaration without body")
+        params = []
+        for part in info["param_parts"]:
+            toks = list(part)
+            mut = False
+            if toks and toks[0][1] == "mut":
+                mut = True; toks = toks[1:]
+            if not toks or toks[0][0] != "ID" or \
+                    toks[0][1] in ("self", "Self"):
+                raise Rt2Sa3Error(
+                    "ConstFnTypeUnsupported", line,
+                    f"{name}: parameter pattern/self not scalar")
+            pname = toks[0][1]
+            if len(toks) < 2 or toks[1][0] != ":":
+                raise Rt2Sa3Error(
+                    "ConstFnTypeUnsupported", line,
+                    f"{name}: parameter {pname} needs a scalar type")
+            kind, extra = self._const_scalar_type(toks[2:])
+            if kind == "float":
+                raise Rt2Sa3Error(
+                    "ConstFnFloatUnsupported", line,
+                    f"{name}: {pname}: {extra} parameter")
+            if kind == "borrow":
+                raise Rt2Sa3Error(
+                    "ConstFnBorrowUnsupported", line,
+                    f"{name}: {pname}: reference parameter")
+            if kind not in ("scalar", "enum"):
+                raise Rt2Sa3Error(
+                    "ConstFnTypeUnsupported", line,
+                    f"{name}: {pname}: only scalar/enum parameters")
+            params.append((pname, bool(extra) if kind == "scalar"
+                           else False, mut))
+        info["params"] = params
+        if not info["ret_toks"]:
+            raise Rt2Sa3Error(
+                "ConstFnTypeUnsupported", line,
+                f"{name}: void const fn not modelled "
+                "(scalar return only)")
+        kind, extra = self._const_scalar_type(info["ret_toks"])
+        if kind == "float":
+            raise Rt2Sa3Error("ConstFnFloatUnsupported", line,
+                              f"{name} -> {extra}")
+        if kind == "borrow":
+            raise Rt2Sa3Error("ConstFnBorrowUnsupported", line,
+                              f"{name}: reference return")
+        if kind not in ("scalar", "enum"):
+            raise Rt2Sa3Error(
+                "ConstFnTypeUnsupported", line,
+                f"{name}: only scalar/enum return")
+        info["ret_bool"] = bool(extra) if kind == "scalar" else False
+        if scan:
+            self._scan_const_fn_body(name, info)
+
+    def _scan_const_fn_body(self, name, info):
+        body = info["body"]
+        locals_ = {p[0] for p in info["params"]}
+        for k, t in enumerate(body):
+            if t[0] == "ID" and t[1] in ("let", "const") and \
+                    k + 1 < len(body) and body[k + 1][0] == "ID":
+                locals_.add(body[k + 1][1])
+            if t[0] == "ID" and t[1] == "let" and \
+                    k + 2 < len(body) and body[k + 1][1] == "mut" and \
+                    body[k + 2][0] == "ID":
+                locals_.add(body[k + 2][1])
+        # !int divergence guard: the runtime lowering reads
+        # !var as logical not (registered word-model deviation)
+        # while const evaluation is bitwise ~. A const fn is
+        # emitted both ways, so ! on a known-int operand rejects
+        # loudly instead of folding to a different value.
+        bool_locals = {p[0] for p in info["params"] if p[1]}
+        int_locals = {p[0] for p in info["params"] if not p[1]}
+        array_locals = {}
+
+        def operand_bool(k):
+            """True/False/None bool-ness of operand at body[k]."""
+            if k >= len(body):
+                return None
+            t = body[k]
+            if t[0] == "INT":
+                return False
+            if t[0] == "-" and k + 1 < len(body) and \
+                    body[k + 1][0] == "INT":
+                return False
+            if t[0] == "!":
+                return operand_bool(k + 1)
+            if t[0] == "(":
+                end = self._span_end_at(body, k)
+                inner = body[k + 1:end - 1]
+                depth = 0
+                for u in inner:
+                    if u[0] in ("(", "[", "{"):
+                        depth += 1
+                    elif u[0] in (")", "]", "}"):
+                        depth -= 1
+                    elif depth == 0 and u[0] in (
+                            "==", "!=", "<", "<=", ">", ">=",
+                            "&&", "||"):
+                        return True
+                    elif depth == 0 and u[0] in (
+                            "+", "-", "*", "/", "%", "<<",
+                            ">>", "&", "|", "^"):
+                        return False
+                if len(inner) == 1:
+                    return operand_bool(k + 1)
+                return None
+            if t[0] != "ID":
+                return None
+            w = t[1]
+            if w in ("true", "false"):
+                return True
+            nxt = body[k + 1] if k + 1 < len(body) else None
+            if nxt is not None and nxt[0] == "[":
+                if w in array_locals:
+                    return array_locals[w]
+                if w in self.const_arrays:
+                    return self.const_arrays[w].get(
+                        "annot_elem_bool")
+                return None
+            if nxt is not None and nxt[0] == "(":
+                if w in self.const_fns:
+                    return self.const_fns[w]["ret_bool"]
+                return None
+            if w in bool_locals:
+                return True
+            if w in int_locals:
+                return False
+            if w in self.const_items:
+                ci = self.const_items[w]
+                kind, extra = self._const_scalar_type(ci["annot"])
+                if kind == "scalar":
+                    return bool(extra)
+                if kind == "enum":
+                    return False
+                if len(ci["init"]) == 1 and \
+                        ci["init"][0][1] in ("true", "false"):
+                    return True
+                return None
+            if w in self.variant_of:
+                return False
+            return None
+
+        calls = []
+        for k, t in enumerate(body):
+            prev = body[k - 1] if k else None
+            nxt = body[k + 1] if k + 1 < len(body) else None
+            prefix = prev is None or prev[0] in (
+                "(", "[", "{", ",", ";", ":", "=", "+=", "-=",
+                "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
+                "+", "-", "*", "/", "%", "&", "^", "|", "<<",
+                ">>", "<", "<=", ">", ">=", "==", "!=", "&&",
+                "||", "!", "?", "..", "..=", "->") or \
+                (prev[0] == "ID" and prev[1] in
+                 ("return", "let", "const", "if", "else", "mut",
+                  "as"))
+            if t[0] == "ID" and t[1] in ("let", "const"):
+                # track local bool/int/array-ness for ! guard
+                j = k + 1
+                if j < len(body) and body[j][1] == "mut":
+                    j += 1
+                if j < len(body) and body[j][0] == "ID":
+                    lname = body[j][1]
+                    j += 1
+                    annot = []
+                    if j < len(body) and body[j][0] == ":":
+                        j += 1
+                        start, depth = j, 0
+                        while j < len(body):
+                            kk = body[j][0]
+                            if kk in ("(", "[", "<"):
+                                depth += 1
+                            elif kk in (")", "]", ">"):
+                                depth -= 1
+                            elif depth == 0 and kk in ("=", ";"):
+                                break
+                            j += 1
+                        annot = body[start:j]
+                    bool_locals.discard(lname)
+                    int_locals.discard(lname)
+                    array_locals.pop(lname, None)
+                    if annot and annot[0][0] == "[":
+                        try:
+                            _lt, _eb = self._const_array_annot(
+                                annot, t[2], lname)
+                            array_locals[lname] = _eb
+                        except Rt2Sa3Error:
+                            array_locals[lname] = None
+                    elif annot:
+                        kind, extra = self._const_scalar_type(
+                            annot)
+                        if kind == "scalar" and extra:
+                            bool_locals.add(lname)
+                        elif kind in ("scalar", "enum"):
+                            int_locals.add(lname)
+                    elif j < len(body) and body[j][0] == "=":
+                        ob = operand_bool(j + 1)
+                        if ob is True:
+                            bool_locals.add(lname)
+                        elif ob is False:
+                            # array literal init is not scalar
+                            if body[j + 1][0] == "[":
+                                array_locals[lname] = None
+                            else:
+                                int_locals.add(lname)
+            if t[0] == "!" and prefix:
+                ob = operand_bool(k + 1)
+                if ob is not True:
+                    # !INT / !-INT fold bitwise both ways
+                    nxt = body[k + 1] if k + 1 < len(body) \
+                        else None
+                    lit = nxt is not None and (
+                        nxt[0] == "INT" or
+                        (nxt[0] == "-" and k + 2 < len(body)
+                         and body[k + 2][0] == "INT"))
+                    if not lit:
+                        raise Rt2Sa3Error(
+                            "ConstFnBitNotUnsupported", t[2],
+                            f"{name}: ! on int operand (runtime "
+                            "lowering reads !var as logical not; "
+                            "use ~ via 0 - x - 1 or a bool)")
+            if t[0] == "FLOAT":
+                raise Rt2Sa3Error("ConstFnFloatUnsupported", t[2],
+                                  f"{name}: float literal")
+            if t[0] in ("STR", "BSTR"):
+                raise Rt2Sa3Error("ConstFnStringUnsupported", t[2],
+                                  f"{name}: string literal")
+            if t[0] == "?":
+                raise Rt2Sa3Error("ConstFnTryUnsupported", t[2], name)
+            if t[0] in ("..", "..="):
+                raise Rt2Sa3Error("ConstFnRangeUnsupported", t[2],
+                                  name)
+            if t[0] in ("&", "&&", "*") and prefix:
+                raise Rt2Sa3Error(
+                    "ConstFnBorrowUnsupported", t[2],
+                    f"{name}: borrow/deref in const fn body")
+            if t[0] == "[" and prefix:
+                # array literal local is eaten by the evaluator;
+                # only a literal in a let/const initializer or
+                # assignment RHS position is that shape
+                if not (prev is not None and prev[0] in
+                        ("=", "+=", "-=", "*=", "/=", "%=", ":")):
+                    raise Rt2Sa3Error(
+                        "ConstFnAggregateUnsupported", t[2],
+                        f"{name}: array literal value")
+            if t[0] == "." and nxt is not None:
+                if nxt[0] == "INT":
+                    raise Rt2Sa3Error(
+                        "ConstFnAggregateUnsupported", t[2],
+                        f"{name}: tuple index")
+                if nxt[0] == "ID" and not (
+                        nxt[1] in ("len", "is_empty") and prev is not None and
+                        prev[0] == "ID" and
+                        (prev[1] in self.const_arrays or
+                         prev[1] in locals_)):
+                    raise Rt2Sa3Error(
+                        "ConstFnMethodUnsupported", t[2],
+                        f"{name}: .{nxt[1]} method/field")
+            if t[0] != "ID":
+                continue
+            w = t[1]
+            if w in ("while", "loop", "for", "break", "continue"):
+                raise Rt2Sa3Error(
+                    "ConstFnLoopUnsupported", t[2],
+                    f"{name}: {w} in const fn (loop-free subset)")
+            if w == "match":
+                raise Rt2Sa3Error("ConstFnMatchUnsupported", t[2],
+                                  name)
+            if w in CAST_FLOAT and w not in locals_:
+                raise Rt2Sa3Error("ConstFnFloatUnsupported", t[2],
+                                  f"{name}: {w}")
+            if w in ("unsafe",):
+                raise Rt2Sa3Error("ConstFnUnsafeUnsupported", t[2],
+                                  name)
+            if w in ("dyn", "impl", "trait", "struct", "enum",
+                     "use", "mod", "async", "await", "static",
+                     "ref", "ghost", "union", "extern", "pub",
+                     "move", "fn") and \
+                    not (prev is not None and prev[0] == "."):
+                raise Rt2Sa3Error(
+                    "ConstFnItemUnsupported", t[2],
+                    f"{name}: {w} item/shape in const fn body")
+            if w in self.structs and nxt is not None and \
+                    nxt[0] == "{":
+                raise Rt2Sa3Error(
+                    "ConstFnAggregateUnsupported", t[2],
+                    f"{name}: struct literal {w}")
+            if nxt is not None and nxt[0] == "!" and \
+                    k + 2 < len(body) and \
+                    body[k + 2][0] in ("(", "[", "{"):
+                raise Rt2Sa3Error("ConstFnMacroUnsupported", t[2],
+                                  f"{name}: {w}!")
+            if nxt is not None and nxt[0] == "::":
+                var = body[k + 2] if k + 2 < len(body) else None
+                if w in self.enums and var is not None and \
+                        var[1] in self.enums[w]:
+                    if self.variant_info(w, var[1])[1]:
+                        raise Rt2Sa3Error(
+                            "ConstFnAggregateUnsupported", t[2],
+                            f"{name}: payload variant "
+                            f"{w}::{var[1]}")
+                elif prev is None or prev[0] != "::":
+                    raise Rt2Sa3Error(
+                        "ConstFnPathUnsupported", t[2],
+                        f"{name}: {w}:: path")
+                continue
+            if nxt is not None and nxt[0] == "(" and \
+                    not (prev is not None and prev[0] in (".", "::")):
+                if w in locals_:
+                    continue
+                if w in self.const_fns:
+                    calls.append(w)
+                elif w in self.variant_of and \
+                        self.is_payload_enum(
+                            self.variant_of[w][0]):
+                    raise Rt2Sa3Error(
+                        "ConstFnAggregateUnsupported", t[2],
+                        f"{name}: payload constructor {w}")
+                elif w in self.fns or w in self.generic_fns:
+                    raise Rt2Sa3Error(
+                        "ConstFnCallUnsupported", t[2],
+                        f"{name}: call to non-const fn {w}")
+                # unknown callee: fn_item names it (CallUndeclared)
+        info["calls"] = calls
+
+    def _check_const_fn_cycles(self):
+        state = {}
+
+        def visit(n, path):
+            state[n] = 1
+            for m in self.const_fns[n].get("calls", []):
+                if state.get(m) == 1:
+                    raise Rt2Sa3Error(
+                        "ConstFnRecursionUnsupported",
+                        self.const_fns[n]["line"],
+                        "recursive const fn: " +
+                        " -> ".join(path + [n, m]))
+                if state.get(m, 0) == 0:
+                    visit(m, path + [n])
+            state[n] = 2
+
+        for n in list(self.const_fns):
+            if state.get(n, 0) == 0:
+                visit(n, [])
+
+
+    def _const_array_annot(self, annot, line, name):
+        """[elem; len] annotation span -> (len_toks, elem_bool).
+        Loud named rejects for float/borrow/aggregate element."""
+        if not annot or annot[0][0] != "[" or \
+                self._span_end_at(annot, 0) != len(annot):
+            raise Rt2Sa3Error(
+                "ConstArrayAnnotUnsupported", line,
+                f"{name}: const array needs [scalar; len] "
+                "annotation or none")
+        semi, depth = None, 0
+        for k, t in enumerate(annot):
+            if t[0] in ("(", "[", "{", "<"):
+                depth += 1
+            elif t[0] in (")", "]", "}", ">"):
+                depth -= 1
+            elif t[0] == ";" and depth == 1:
+                semi = k
+                break
+        if semi is None:
+            raise Rt2Sa3Error(
+                "ConstArrayAnnotUnsupported", line,
+                f"{name}: [elem] slice const not modelled")
+        kind, extra = self._const_scalar_type(annot[1:semi])
+        if kind == "float":
+            raise Rt2Sa3Error("ConstArrayFloatUnsupported", line,
+                              f"{name}: [{extra}; ..]")
+        if kind == "borrow":
+            raise Rt2Sa3Error("ConstArrayElemUnsupported", line,
+                              f"{name}: reference element")
+        if kind == "scalar":
+            return annot[semi + 1:-1], extra
+        if kind == "enum":
+            return annot[semi + 1:-1], False
+        raise Rt2Sa3Error("ConstArrayElemUnsupported", line,
+                          f"{name}: element type not scalar/enum")
+
+    def _check_const_array_annot(self, values, elem_bool,
+                                 annot_len_toks, annot_bool,
+                                 line, name, eval_env=None,
+                                 annot_len_value=None):
+        if len(values) > self.CONST_ARRAY_CAP:
+            raise Rt2Sa3Error(
+                "ConstArrayTooLargeUnsupported", line,
+                f"{name}: {len(values)} elements past cap "
+                f"{self.CONST_ARRAY_CAP}")
+        want = annot_len_value
+        if want is None and annot_len_toks is not None:
+            lv = self._eval_const_toks(annot_len_toks, eval_env)
+            if lv[1] or lv[0] < 0:
+                raise Rt2Sa3Error(
+                    "ConstArrayLengthUnsupported", line,
+                    f"{name}: array length {lv[0]}")
+            want = lv[0]
+        if want is not None and want != len(values):
+            raise Rt2Sa3Error(
+                "ConstArrayLengthMismatch", line,
+                f"{name}: annotation length {want}, "
+                f"initializer {len(values)}")
+        if annot_bool is not None and values and \
+                annot_bool != elem_bool:
+            raise Rt2Sa3Error(
+                "ConstArrayElemTypeMismatch", line,
+                f"{name}: bool/int element mismatch")
+
+    def _eval_const_toks(self, toks, eval_env=None):
+        ev = _ConstEval(self, toks,
+                        env=eval_env.env if eval_env else None,
+                        fn_name=eval_env.fn_name if eval_env
+                        else None)
+        if eval_env is not None:
+            ev.enabled = eval_env.enabled
+        v = ev.expr()
+        if ev.peek()[0] != "EOF":
+            raise Rt2Sa3Error(
+                "ConstEvalSyntaxUnsupported", ev.peek()[2],
+                f"trailing {ev.peek()[1]!r} in const context")
+        return v
+
+    def _eval_const_array_init(self, init, annot_len_toks,
+                               annot_bool, line, name,
+                               eval_env=None,
+                               annot_len_value=None):
+        """Fold a const array initializer to (values, elem_bool).
+        Literal list, [v; n] repeat, or copy of a const array."""
+        values = elem_bool = None
+        if len(init) == 1 and init[0][0] == "ID":
+            src = init[0][1]
+            if src in self.const_arrays and \
+                    not self._const_shadowed(src):
+                info = self.const_arrays[src]
+                if info["values"] is None:
+                    raise Rt2Sa3Error(
+                        "ConstEvalCycleUnsupported", line,
+                        f"{name} copies {src} before it folds")
+                values = list(info["values"])
+                elem_bool = info["elem_bool"]
+            elif self._is_local_const(src):
+                base = self.lookup_local(src)
+                if base in self.const_array_bases:
+                    vals, elem_bool = \
+                        self.const_array_bases[base]
+                    values = list(vals)
+            if values is None:
+                raise Rt2Sa3Error(
+                    "ConstArrayInitUnsupported", line,
+                    f"{name}: initializer is not an array "
+                    "literal/repeat/const-array copy")
+        elif init and init[0][0] == "[" and \
+                self._span_end_at(init, 0) == len(init):
+            inner = init[1:-1]
+            semi, depth = None, 0
+            for k, t in enumerate(inner):
+                if t[0] in ("(", "[", "{"):
+                    depth += 1
+                elif t[0] in (")", "]", "}"):
+                    depth -= 1
+                elif t[0] == ";" and depth == 0:
+                    semi = k
+                    break
+            try:
+                if semi is not None:
+                    count_v = self._eval_const_toks(
+                        inner[semi + 1:], eval_env)
+                    if count_v[1] or count_v[0] < 0:
+                        raise Rt2Sa3Error(
+                            "ConstArrayLengthUnsupported", line,
+                            f"{name}: repeat count {count_v[0]}")
+                    if count_v[0] > self.CONST_ARRAY_CAP:
+                        raise Rt2Sa3Error(
+                            "ConstArrayTooLargeUnsupported", line,
+                            f"{name}: repeat {count_v[0]} past "
+                            f"cap {self.CONST_ARRAY_CAP}")
+                    if inner[:semi] and inner[0][0] == "[":
+                        raise Rt2Sa3Error(
+                            "ConstArrayNestedUnsupported", line,
+                            name)
+                    one = self._eval_const_toks(
+                        inner[:semi], eval_env)
+                    values = [one[0]] * count_v[0]
+                    elem_bool = one[1]
+                else:
+                    values, elem_bool = [], None
+                    for part in self._split_top_commas(inner):
+                        if part and part[0][0] == "[":
+                            raise Rt2Sa3Error(
+                                "ConstArrayNestedUnsupported",
+                                line, name)
+                        v = self._eval_const_toks(part, eval_env)
+                        if elem_bool is None:
+                            elem_bool = v[1]
+                        elif elem_bool != v[1]:
+                            raise Rt2Sa3Error(
+                                "ConstArrayElemTypeMismatch",
+                                line, name)
+                        values.append(v[0])
+                    if elem_bool is None:
+                        elem_bool = bool(annot_bool)
+            except Rt2Sa3Error as e:
+                if e.name == "FloatConstUnsupported":
+                    raise Rt2Sa3Error(
+                        "ConstArrayFloatUnsupported", e.line,
+                        f"{name}: float element")
+                if e.name == "StringConstUnsupported":
+                    raise Rt2Sa3Error(
+                        "ConstArrayElemUnsupported", e.line,
+                        f"{name}: string element")
+                raise
+        else:
+            raise Rt2Sa3Error(
+                "ConstArrayInitUnsupported", line,
+                f"{name}: initializer is not an array "
+                "literal/repeat/const-array copy")
+        self._check_const_array_annot(
+            values, elem_bool, annot_len_toks, annot_bool,
+            line, name, eval_env, annot_len_value)
+        if not values and annot_bool is not None:
+            elem_bool = annot_bool
+        return values, bool(elem_bool)
+
+    def _eval_const_item(self, name, line=0):
+        info = self.const_items[name]
+        if info["value"] is not None:
+            return info["value"]
+        if name in self._const_eval_stack:
+            raise Rt2Sa3Error(
+                "ConstEvalCycleUnsupported", line or info["line"],
+                "const cycle: " +
+                " -> ".join(self._const_eval_stack + [name]))
+        annot = info["annot"]
+        want_bool = None
+        if annot:
+            kind, extra = self._const_scalar_type(annot)
+            if kind == "float":
+                raise Rt2Sa3Error("FloatConstUnsupported",
+                                  info["line"], name)
+            if kind == "borrow":
+                raise Rt2Sa3Error("BorrowConstUnsupported",
+                                  info["line"], name)
+            if kind not in ("scalar", "enum"):
+                raise Rt2Sa3Error(
+                    "ConstEvalTypeUnsupported", info["line"],
+                    f"{name}: non-scalar const in const context")
+            want_bool = bool(extra) if kind == "scalar" else False
+        self._const_eval_stack.append(name)
+        try:
+            v = self._eval_const_toks(info["init"])
+        finally:
+            self._const_eval_stack.pop()
+        if want_bool is not None and want_bool != v[1]:
+            raise Rt2Sa3Error("ConstEvalTypeMismatch",
+                              info["line"],
+                              f"{name} bool/int mismatch")
+        info["value"] = v
+        self.const_vals[name] = v[0]
+        if v[1]:
+            self.const_bool_vals.add(name)
+        else:
+            self.const_bool_vals.discard(name)
+        return v
+
+    def _call_const_fn(self, name, args, line):
+        info = self.const_fns[name]
+        if name in self._const_call_stack:
+            raise Rt2Sa3Error(
+                "ConstFnRecursionUnsupported", line,
+                "recursive const fn: " +
+                " -> ".join(self._const_call_stack + [name]))
+        if len(self._const_call_stack) >= 128:
+            raise Rt2Sa3Error("ConstEvalDepthUnsupported", line,
+                              name)
+        scope = {}
+        for (pname, pbool, mut), arg in zip(info["params"], args):
+            scope[pname] = [arg[0], pbool, mut]
+        ev = _ConstEval(self, info["body"], env=[scope],
+                        fn_name=name)
+        self._const_call_stack.append(name)
+        returned = False
+        try:
+            try:
+                v = ev.block_stmts()
+            except _ConstReturn as r:
+                v = r.value
+                returned = True
+        finally:
+            self._const_call_stack.pop()
+        if not returned and ev.peek()[0] != "EOF":
+            raise Rt2Sa3Error(
+                "ConstEvalSyntaxUnsupported", ev.peek()[2],
+                f"trailing tokens in const fn {name}")
+        if v is None:
+            raise Rt2Sa3Error("ConstFnNoReturn", info["line"],
+                              name)
+        if v[1] != info["ret_bool"]:
+            raise Rt2Sa3Error("ConstFnTypeMismatch", info["line"],
+                              f"{name} bool/int return mismatch")
+        if info["ret_bool"]:
+            return (1 if v[0] else 0, True)
+        return (self._wrap_i64(v[0]), False)
+
+    def _const_init_trigger(self, init):
+        """Does this const initializer use a batch10 const
+        feature (const fn call / const array index or len /
+        reference to a folded const item or local const)?
+        Only then does the stmt const path fold it; everything
+        else keeps the pre-existing lowering and reject names."""
+        for k, t in enumerate(init):
+            if t[0] != "ID":
+                continue
+            prev = init[k - 1] if k else None
+            nxt = init[k + 1] if k + 1 < len(init) else None
+            if prev is not None and prev[0] in (".", "::"):
+                continue
+            if nxt is not None and nxt[0] in ("::", ":"):
+                continue
+            w = t[1]
+            if self._const_shadowed(w):
+                continue
+            if w in self.const_fns and nxt is not None and \
+                    nxt[0] == "(":
+                return True
+            if w in self.const_arrays and nxt is not None and \
+                    (nxt[0] == "[" or nxt[0] == "."):
+                return True
+            if w in self.const_items:
+                return True
+            if w in self.variant_of and \
+                    not self.is_payload_enum(
+                        self.variant_of[w][0]):
+                return True
+            if w in self.enums and nxt is not None and \
+                    nxt[0] == "::":
+                return True
+            if self._is_local_const(w):
+                if w in self.const_vals:
+                    return True
+                base = self.lookup_local(w)
+                if base in self.const_array_bases and \
+                        nxt is not None and nxt[0] in ("[", "."):
+                    return True
+        return False
+
 
     def struct_field_stores(self, pad, pre, emitted, sname, given):
         # p = P { .. } on an existing binding: field-wise stores.
@@ -3561,6 +5697,14 @@ class Parser:
                 pre.append(f"let {tmp} = {core}.{f}")
                 slots.append(tmp)
             return slots
+        if kind[0] == "array":
+            for info in self.const_arrays.values():
+                if info["base"] == core and \
+                        info["values"] is not None:
+                    return [str(v) for v in info["values"]]
+            if core in self.const_array_bases:
+                return [str(v) for v in
+                        self.const_array_bases[core][0]]
         return [f"{core}_{i}"
                 for i in range(self.agg_slot_count(kind))]
 
@@ -3887,6 +6031,11 @@ class Parser:
         if want is None and self.string_let_ahead(
                 terms=(";", "}", ",", ")", "+")):
             return True
+        if self.peek()[0] in ("(", "[") and self.agg_literal_ahead():
+            # tuple/array literal; checked before the paren
+            # recursion below, which would otherwise step inside
+            # (20, 22) and never claim it (batch10: tuple tail)
+            return True
         if self.peek()[0] == "(":
             save = self.i
             self.i += 1
@@ -3896,9 +6045,9 @@ class Parser:
                 self.i = save
         if self.at_struct_literal() or self.ctor_ahead() is not None:
             return True
-        if self.at_union_literal():
+        if self.at_tuple_struct_ctor():
             return True
-        if self.peek()[0] in ("(", "[") and self.agg_literal_ahead():
+        if self.at_union_literal():
             return True
         t = self.peek()
         if t[0] == "ID" and self.peek(1)[0] in (";", "}"):
@@ -4025,6 +6174,11 @@ class Parser:
             kind = ("union", uname)
             self.check_agg_kind(want, kind, line, what)
             return kind, [slot]
+        if self.at_tuple_struct_ctor():
+            sname, elems = self.parse_tuple_struct_ctor(pre)
+            kind = ("struct", sname)
+            self.check_agg_kind(want, kind, line, what)
+            return kind, elems
         if self.at_struct_literal():
             sname, _lit, given = self.parse_struct_literal(pre)
             kind = ("struct", sname)
@@ -9017,7 +11171,9 @@ class Parser:
         pre_len = len(pre)
         closure, wb, mut_names = None, [], set()
         if kind[0] in ("closure", "boxdynfn"):
-            info = self.closure_arg(line, fname, pre)
+            info = self.closure_arg(
+                line, fname, pre,
+                expect_ret=kind[2] if len(kind) > 2 else None)
             if len(info["sig"]) != kind[1]:
                 raise Rt2Sa3Error(
                     "ClosureArity", line,
@@ -9090,10 +11246,13 @@ class Parser:
         elif kind[0] == "slice":
             slots = self.slice_value_slots(pre, line, fname)
             hoisted = self.hoist_args(pre, slots)
-        elif kind[0] in ("tuple", "array"):
-            raise Rt2Sa3Error(
-                kind[0].capitalize() + "ParamUnsupported", line,
-                fname)
+        elif kind[0] == "tuple":
+            _k, slots = self.agg_value_elems(
+                pre, kind, line, fname)
+            hoisted = self.hoist_args(pre, slots)
+        elif kind[0] == "array":
+            raise Rt2Sa3Error("ArrayParamUnsupported", line,
+                              fname)
         elif kind[0] == "float":
             e = self.expr(pre)
             self.check_scalar(e, line, fname)
@@ -9908,6 +12067,10 @@ class Parser:
             raise Rt2Sa3Error("StructFieldReceiverUnknown", line, recv)
         if ty is None:
             raise Rt2Sa3Error("StructFieldOnScalar", line, recv)
+        if ty in self.tuple_structs:
+            raise Rt2Sa3Error(
+                "StructUnknownField", line,
+                f"{ty}.{field} (tuple struct fields are .0/.1)")
         if field not in [f for f, _ in self.structs[ty]]:
             raise Rt2Sa3Error("StructUnknownField", line, f"{ty}.{field}")
         return ty
@@ -9919,11 +12082,55 @@ class Parser:
         missing fields silently, so completeness is checked here."""
         name_tok = self.expect("ID")
         name = name_tok[1]
+        if name in self.tuple_structs:
+            raise Rt2Sa3Error(
+                "StructTupleLiteralUnsupported", name_tok[2],
+                name + " { .. } (tuple struct is constructed "
+                "as " + name + "(..))")
         self.expect("{")
         saved, self.no_struct_lit = self.no_struct_lit, False
         given = {}
+        update = None  # batch10: ..base field texts, in decl order
         while self.peek()[0] != "}":
-            if self.peek()[0] in (".", ".."):
+            if self.peek()[0] == "..":
+                if update is not None:
+                    raise Rt2Sa3Error(
+                        "StructUpdateUnsupported",
+                        self.peek()[2],
+                        name + " { ..a, ..b } (one update base)")
+                self.next()
+                if (self.at_kw("self") and
+                        self.peek(1)[0] in (",", "}")) or \
+                        (self.peek()[0] == "*" and
+                         self.peek(1)[0] == "ID" and
+                         self.peek(1)[1] == "self" and
+                         self.peek(2)[0] in (",", "}")):
+                    if self.self_info is None:
+                        raise Rt2Sa3Error(
+                            "SelfUnsupported", name_tok[2],
+                            "update base self outside impl")
+                    if self.self_info[0] != name:
+                        raise Rt2Sa3Error(
+                            "StructTypeMismatch", name_tok[2],
+                            f"update base self is "
+                            f"{self.self_info[0]} vs {name}")
+                    if self.peek()[0] == "*":
+                        self.next()
+                    self.next()
+                    update = [self.self_info[2][f]
+                              for f, _ in self.structs[name]]
+                    if not self.accept(","): break
+                    if self.peek()[0] == "}": break
+                    continue
+                # base: struct var / literal / agg call,
+                # field texts via the struct-arg path (its
+                # terminators , and } match the literal's)
+                update = self.struct_arg_elems(
+                    pre, name, name_tok[2], name + " update base")
+                if not self.accept(","): break
+                if self.peek()[0] == "}": break
+                continue
+            if self.peek()[0] == ".":
                 raise Rt2Sa3Error("StructUpdateUnsupported",
                                   self.peek()[2], name)
             f = self.expect("ID")
@@ -9966,6 +12173,9 @@ class Parser:
             if not self.accept(","): break
         self.expect("}")
         self.no_struct_lit = saved
+        if update is not None:
+            for (f, _), v in zip(self.structs[name], update):
+                given.setdefault(f, v)
         missing = [f for f, _ in self.structs[name] if f not in given]
         if missing:
             raise Rt2Sa3Error("StructMissingField", name_tok[2],
@@ -9977,6 +12187,47 @@ class Parser:
         t = self.peek()
         return t[0] == "ID" and t[1] in self.structs and \
             self.peek(1)[0] == "{"
+
+    def at_tuple_struct_ctor(self):
+        t = self.peek()
+        return t[0] == "ID" and t[1] in self.tuple_structs and \
+            self.peek(1)[0] == "(" and \
+            self.lookup_local(t[1]) is None
+
+    def parse_tuple_struct_ctor(self, pre):
+        """Parse `Jn(e0, e1)` at the cursor; return (name,
+        element texts). Scalar elements only, same checks as a
+        tuple literal element (agg_elems)."""
+        name_tok = self.expect("ID")
+        name = name_tok[1]
+        self.expect("(")
+        elems = []
+        if self.peek()[0] != ")":
+            while True:
+                self.check_container_borrow(name_tok[2], name)
+                e = self.expr(pre)
+                self.check_scalar(e, name_tok[2],
+                                  name + " element")
+                if self.float_of(e) is not None:
+                    raise Rt2Sa3Error(
+                        "FloatValueUnsupported", name_tok[2],
+                        name + " float element not modelled")
+                if self.ty_of(e) is not None or \
+                        self.agg_kind_of_text(e) is not None:
+                    raise Rt2Sa3Error(
+                        "StructTupleElemUnsupported",
+                        name_tok[2],
+                        name + " element is an aggregate")
+                elems.append(e)
+                if not self.accept(","): break
+                if self.peek()[0] == ")": break
+        self.expect(")")
+        if len(elems) != self.tuple_structs[name]:
+            raise Rt2Sa3Error(
+                "StructTupleArity", name_tok[2],
+                f"{name} wants {self.tuple_structs[name]} "
+                f"elements, got {len(elems)}")
+        return name, elems
     def fresh_flag(self):
         while True:
             self.tmp += 1
@@ -12309,20 +14560,55 @@ class Parser:
             if self.peek()[0] == "INT":
                 it = self.next()
                 core = text.strip().strip("()")
-                base, kind, n = (core, "tuple", self.tuples[core]) \
-                    if core in self.tuples else (None, None, None)
-                if kind != "tuple":
-                    # source-name form: scopes map name -> base, but
-                    # primary already returned the emitted base
-                    raise Rt2Sa3Error("TupleIndexUnsupported", dot[2],
-                                      core)
                 i = int(it[1])
-                if i >= n:
-                    raise Rt2Sa3Error("TupleIndexOutOfBounds", dot[2],
-                                      f"{i} >= {n}")
-                text = f"({base}_{i} + 0)"
-                seen_field = True
-                continue
+                if core in self.tuples:
+                    n = self.tuples[core]
+                    if i >= n:
+                        raise Rt2Sa3Error(
+                            "TupleIndexOutOfBounds", dot[2],
+                            f"{i} >= {n}")
+                    text = f"({core}_{i} + 0)"
+                    seen_field = True
+                    continue
+                # batch10: tuple struct .N read (var/temp/self/
+                # &Jn / &mut Jn receiver)
+                if core == "__rt_self" and \
+                        self.self_info is not None and \
+                        self.self_info[0] in self.tuple_structs:
+                    sname, _k, fields = self.self_info
+                    if i >= self.tuple_structs[sname]:
+                        raise Rt2Sa3Error(
+                            "TupleIndexOutOfBounds", dot[2],
+                            f"{sname}.{i}")
+                    text = f"({fields[f'_{i}']} + 0)"
+                    seen_field = True
+                    continue
+                if core in self.refs and self.refs[core]["kind"] \
+                        in ("refstruct", "refmutstruct") and \
+                        self.refs[core]["sname"] in \
+                        self.tuple_structs:
+                    info = self.refs[core]
+                    if i >= self.tuple_structs[info["sname"]]:
+                        raise Rt2Sa3Error(
+                            "TupleIndexOutOfBounds", dot[2],
+                            f"{info['sname']}.{i}")
+                    text = self.struct_field_read(
+                        pre, info["target"], info["sname"],
+                        f"_{i}")
+                    seen_field = True
+                    continue
+                ty = self.ty_of(core)
+                if ty is not None and ty in self.tuple_structs:
+                    if i >= self.tuple_structs[ty]:
+                        raise Rt2Sa3Error(
+                            "TupleIndexOutOfBounds", dot[2],
+                            f"{ty}.{i}")
+                    tmp = self.fresh()
+                    pre.append(f"let {tmp} = {core}._{i}")
+                    text, seen_field = tmp, True
+                    continue
+                raise Rt2Sa3Error("TupleIndexUnsupported", dot[2],
+                                  core)
             f = self.expect("ID")
             core = text.strip().strip("()")
             if self.stop_at_bytes and core in self.strings and \
@@ -12420,6 +14706,11 @@ class Parser:
                 raise Rt2Sa3Error("StructFieldChainUnsupported", f[2], f[1])
             if core == "__rt_self" and self.self_info is not None:
                 sname, _kind, fields = self.self_info
+                if sname in self.tuple_structs:
+                    raise Rt2Sa3Error(
+                        "StructUnknownField", f[2],
+                        f"{sname}.{f[1]} (tuple struct fields "
+                        "are .0/.1)")
                 if f[1] not in fields:
                     raise Rt2Sa3Error("StructUnknownField", f[2],
                                       f"{sname}.{f[1]}")
@@ -12433,8 +14724,9 @@ class Parser:
                     raise Rt2Sa3Error(
                         "StructFieldOnScalar", f[2], core)
                 sname = info["sname"]
-                if f[1] not in [x for x, _ in
-                                self.structs[sname]]:
+                if sname in self.tuple_structs or \
+                        f[1] not in [x for x, _ in
+                                     self.structs[sname]]:
                     raise Rt2Sa3Error(
                         "StructUnknownField", f[2],
                         f"{sname}.{f[1]}")
@@ -12450,7 +14742,8 @@ class Parser:
                 raise Rt2Sa3Error(
                     "StructFieldOnScalar" if found
                     else "StructFieldReceiverUnknown", f[2], recv)
-            if f[1] not in [x for x, _ in self.structs[ty]]:
+            if ty in self.tuple_structs or \
+                    f[1] not in [x for x, _ in self.structs[ty]]:
                 raise Rt2Sa3Error("StructUnknownField", f[2],
                                   f"{ty}.{f[1]}")
             tmp = self.fresh()
@@ -13892,6 +16185,37 @@ class Parser:
                 if claimed is not None:
                     return claimed
                 self.i = save_i
+            if self.peek()[0] == "!" and name == "cfg" and \
+                    self.lookup_local(name) is None:
+                # batch10 fam-cfg: cfg!(pred) is the token-level
+                # three-valued cfg evaluation as a bool literal
+                # (any() -> 0, all() -> 1, not/any/all compose;
+                # an undetermined predicate -- target_os,
+                # feature, test, ... -- is CfgUnsupported loud,
+                # never a guessed bool). A user macro_rules
+                # cfg! was already expanded before parsing and
+                # wins over this builtin, as with assert!.
+                self.next()  # !
+                open_tok = self.next()
+                if open_tok[0] not in ("(", "[", "{"):
+                    raise Rt2Sa3Error("CfgUnsupported", t[2],
+                                      "cfg! without a "
+                                      "delimited predicate")
+                close = _cfg_match(self.toks, self.i - 1)
+                if close is None:
+                    raise Rt2Sa3Error("CfgUnsupported", t[2],
+                                      "unterminated cfg!(...)")
+                inner = self.toks[self.i:close]
+                self.i = close + 1
+                val = _cfg_pred_value(inner, t[2])
+                if val is None:
+                    raise Rt2Sa3Error(
+                        "CfgUnsupported", t[2],
+                        "cfg!(" + _cfg_text(inner) + ") "
+                        "predicate value unknown in this "
+                        "transpiler (target_os/feature/test/"
+                        "... are not guessed)")
+                return "1" if val else "0"
             if self.peek()[0] == "!" and name in (
                     "assert", "debug_assert", "assert_eq",
                     "assert_ne", "panic", "todo", "unimplemented") \
@@ -14163,6 +16487,13 @@ class Parser:
                 self.temp_ty[tmp] = name
                 self.temp_given[tmp] = given
                 return tmp
+            if self.peek()[0] == "(" and \
+                    name in self.tuple_structs and \
+                    self.lookup_local(name) is None:
+                self.i -= 1  # ctor parser expects the name
+                sname, elems = self.parse_tuple_struct_ctor(pre)
+                return self.materialize_agg(
+                    pre, ("struct", sname), elems)
             if self.peek()[0] == "(" and name in self.generic_fns \
                     and self.lookup_local(name) is None:
                 return self.generic_call(pre, t, turbofish=False)
@@ -14186,6 +16517,13 @@ class Parser:
                         cinfo.get("ret"), wb)
                 if self.lookup_local(name) is not None:
                     raise Rt2Sa3Error("CallShadowedByBinding", t[2], name)
+                if name in self.const_arrays:
+                    raise Rt2Sa3Error(
+                        "ConstArrayCallUnsupported", t[2], name)
+                if name in self.const_items:
+                    raise Rt2Sa3Error(
+                        "ConstCallUnsupported", t[2],
+                        f"const {name} is not callable")
                 if name not in self.fns and name in self.enums:
                     raise Rt2Sa3Error("EnumTypeAsValue", t[2], name)
                 if name not in self.fns and name in self.variant_of \
@@ -14419,7 +16757,23 @@ class Parser:
                     return self.capture_value(
                         local, name, t[2],
                         scope_idx=self.scope_index(name))
+                if self._is_local_const(name) and \
+                        local not in self.arrays and \
+                        local not in self.tuples and \
+                        local not in self.struct_bases:
+                    return f"({local} + 0)"
                 return local
+            if name in self.const_arrays:
+                # batch10: marker base; atom index/.len() and
+                # agg contexts read the sa3 const slots, scalar
+                # contexts reject by agg kind downstream.
+                return self.const_arrays[name]["base"]
+            if name in self.const_fns:
+                raise Rt2Sa3Error(
+                    "ConstFnValueUnsupported", t[2],
+                    f"const fn {name} as value")
+            if name in self.const_items:
+                return f"({name} + 0)"
             if name in self.variant_of and \
                     self.is_payload_enum(
                         self.variant_of[name][0]):
@@ -14538,6 +16892,20 @@ class Parser:
             if skind != kind:
                 raise Rt2Sa3Error("AggTypeMismatch", src[2], src[1])
             elems = [f"{sbase}_{i}" for i in range(n)]
+        elif kind == "tuple" and self.at_tuple_struct_ctor():
+            _sname, elems = self.parse_tuple_struct_ctor(pre)
+        elif kind == "tuple" and self.peek()[0] == "ID" and \
+                self.peek(1)[0] == ";" and \
+                self.lookup_var(self.peek()[1])[1] in \
+                self.tuple_structs:
+            src = self.next()
+            sname = self.lookup_var(src[1])[1]
+            emitted = self.lookup_local(src[1]) or src[1]
+            elems = []
+            for f, _ in self.structs[sname]:
+                tmp = self.fresh()
+                pre.append(f"let {tmp} = {emitted}.{f}")
+                elems.append(tmp)
         elif self.agg_call_ahead() is not None or \
                 self.at_kw("if") or self.at_kw("match") or \
                 self.at_kw("loop"):
@@ -14769,8 +17137,10 @@ class Parser:
                         name[1] + ": expected closure literal "
                         "/ &closure / Box::new(closure)")
                 snap_lines = []
-                info = self.closure_arg(name[2], name[1],
-                                        snap_lines)
+                info = self.closure_arg(
+                    name[2], name[1], snap_lines,
+                    expect_ret=annot[2] if annot is not None
+                    and len(annot) > 2 else None)
                 self.expect(";")
                 if annot is not None and \
                         len(info["sig"]) != annot[1]:
@@ -15266,13 +17636,35 @@ class Parser:
             return [pad + l for l in pre] + [f"{pad}{kw} {emitted} = {e}"]
         if self.at_kw("const"):
             self.next()
+            if self.at_kw("fn"):
+                raise Rt2Sa3Error(
+                    "ConstFnNestedUnsupported", self.peek()[2],
+                    "nested const fn not modelled (top-level "
+                    "const fn only)")
+            if self.at_kw("mut"):
+                raise Rt2Sa3Error("ConstMutUnsupported",
+                                  self.peek()[2], "const mut")
             name = self.expect("ID")
             if name[1] in ("self", "Self"):
                 raise Rt2Sa3Error("SelfUnsupported", name[2], name[1])
             if name[1] == "ref":
                 raise Rt2Sa3Error("RefUnsupported", name[2], "ref")
+            akind = None
+            annot_toks = []
             if self.accept(":"):
+                annot_start = self.i
+                if self.peek()[0] == "[":
+                    _end = self._span_end_at(
+                        self.toks[annot_start:], 0)
+                    _cand = self.toks[annot_start:
+                                      annot_start + _end]
+                    if any(t[0] == ";" for t in _cand):
+                        # named float/borrow/elem rejects for
+                        # const arrays (ty() would say generic)
+                        self._const_array_annot(
+                            _cand, name[2], name[1])
                 akind = self.ty()[0]
+                annot_toks = self.toks[annot_start:self.i]
                 if akind == "float":
                     raise Rt2Sa3Error("FloatConstUnsupported",
                                       name[2],
@@ -15298,11 +17690,115 @@ class Parser:
                 if akind == "payload":
                     raise Rt2Sa3Error("PayloadConstUnsupported",
                                       name[2])
+                if akind == "tuple":
+                    raise Rt2Sa3Error("ConstTupleUnsupported",
+                                      name[2])
                 if akind in REF_KINDS:
                     raise Rt2Sa3Error(
                         "BorrowConstUnsupported", name[2],
                         "const reference")
             self.expect("=")
+            init_start = self.i
+            depth, j = 0, init_start
+            while j < len(self.toks):
+                k = self.toks[j][0]
+                if k in ("(", "[", "{"):
+                    depth += 1
+                elif k in (")", "]", "}"):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif k == ";" and depth == 0:
+                    break
+                elif k == "EOF":
+                    break
+                j += 1
+            init_toks = self.toks[init_start:j]
+            # batch10: const array (annotated [scalar; len], or
+            # unannotated array literal/repeat/const-array copy)
+            if akind == "array" or (akind is None and
+                                    (self._const_array_init_shape(
+                                        init_toks) or
+                                     (len(init_toks) == 1 and
+                                      init_toks[0][0] == "ID" and
+                                      self._is_local_const(
+                                          init_toks[0][1]) and
+                                      self.lookup_local(
+                                          init_toks[0][1]) in
+                                      self.const_array_bases))):
+                if not self.scopes:
+                    # top-level: folded in prescan; emit the
+                    # sa3 const slots once into decl_out.
+                    info = self.const_arrays.get(name[1])
+                    if info is None or info["values"] is None:
+                        raise Rt2Sa3Error(
+                            "ConstArrayInitUnsupported", name[2],
+                            name[1])
+                    self.i = j
+                    self.expect(";")
+                    self.consts.add(name[1])
+                    self.env_stack[-1][name[1]] = None
+                    if info["slots_emitted"]:
+                        return []
+                    info["slots_emitted"] = True
+                    return [f"{pad}const {info['base']}_{idx} = "
+                            f"{v}" for idx, v in
+                            enumerate(info["values"])]
+                annot_len_value = None
+                annot_bool = None
+                if akind == "array":
+                    _lt, annot_bool = self._const_array_annot(
+                        annot_toks, name[2], name[1])
+                    # ty() already folded the length; recover
+                    # it from the annotation span value check
+                    lv = self._eval_const_toks(_lt)
+                    annot_len_value = lv[0]
+                values, elem_bool = self._eval_const_array_init(
+                    init_toks, None, annot_bool, name[2],
+                    name[1], annot_len_value=annot_len_value)
+                self.i = j
+                self.expect(";")
+                base = self.declare_agg(name[1], name[2],
+                                        "array", len(values),
+                                        False)
+                self.const_array_bases[base] = (values, elem_bool)
+                self.consts.add(name[1])
+                if self.scopes:
+                    self.local_const_bindings.add(
+                        (id(self.scopes[-1]), name[1]))
+                return self.agg_bind_lines(
+                    pad, "let", base, [],
+                    [str(v) for v in values])
+            # batch10: scalar const whose initializer uses a
+            # const fn call / const array / folded const item
+            # folds to a literal; all other initializers keep
+            # the pre-existing lowering and reject names below.
+            if akind in (None, "scalar", "enum") and \
+                    self._const_init_trigger(init_toks):
+                v = self._eval_const_toks(init_toks)
+                self.i = j
+                self.expect(";")
+                if annot_toks:
+                    kind, extra = self._const_scalar_type(
+                        annot_toks)
+                    want_bool = bool(extra) if kind == "scalar" \
+                        else False
+                    if want_bool != v[1]:
+                        raise Rt2Sa3Error(
+                            "ConstEvalTypeMismatch", name[2],
+                            f"{name[1]} bool/int mismatch")
+                self.consts.add(name[1])
+                self.const_vals[name[1]] = v[0]
+                if v[1]:
+                    self.const_bool_vals.add(name[1])
+                else:
+                    self.const_bool_vals.discard(name[1])
+                self.env_stack[-1][name[1]] = None
+                emitted = self.declare(name[1], name[2], False)
+                if self.scopes:
+                    self.local_const_bindings.add(
+                        (id(self.scopes[-1]), name[1]))
+                return [f"{pad}const {emitted} = {v[0]}"]
             if self.peek()[0] in ("&", "&&"):
                 raise Rt2Sa3Error(
                     "BorrowConstUnsupported", name[2],
@@ -15317,6 +17813,19 @@ class Parser:
                     raise Rt2Sa3Error(
                         CONT_PREFIX[_ck] + "ConstUnsupported",
                         name[2])
+            # silently fold for const_vals (pattern / array
+            # length / later const context); errors keep the
+            # existing path's reject names.
+            if akind in (None, "scalar", "enum"):
+                try:
+                    _sv = self._eval_const_toks(init_toks)
+                    self.const_vals[name[1]] = _sv[0]
+                    if _sv[1]:
+                        self.const_bool_vals.add(name[1])
+                    else:
+                        self.const_bool_vals.discard(name[1])
+                except Rt2Sa3Error:
+                    pass
             pre = []
             sc_before = self.sc_count
             nm = self.match_count
@@ -15342,6 +17851,9 @@ class Parser:
                 self.const_vals[name[1]] = int(e.strip())
             self.env_stack[-1][name[1]] = None
             emitted = self.declare(name[1], name[2], False)
+            if self.scopes:
+                self.local_const_bindings.add(
+                    (id(self.scopes[-1]), name[1]))
             q = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\."
                              r"([A-Za-z_][A-Za-z0-9_]*)", e)
             if q and q.group(1) in self.enums:
@@ -16122,7 +18634,8 @@ class Parser:
             self.next(); self.next()
             field = self.next()
             op = self.next()[0]
-            if field[1] not in fields:
+            if sname in self.tuple_structs or \
+                    field[1] not in fields:
                 raise Rt2Sa3Error("StructUnknownField", field[2],
                                   f"{sname}.{field[1]}")
             pre = []
@@ -16137,29 +18650,123 @@ class Parser:
                 self.peek(2)[0] == "INT" and \
                 self.peek(3)[0] in ("=",) + COMPOUND_ALL:
             base, kind, n = self.lookup_agg(t[1])
-            if kind != "tuple":
-                raise Rt2Sa3Error("TupleIndexUnsupported", t[2], t[1])
-            self.next(); self.next()
+            if kind == "tuple":
+                self.next(); self.next()
+                it = self.next()
+                op = self.next()[0]
+                i = int(it[1])
+                if i >= n:
+                    raise Rt2Sa3Error("TupleIndexOutOfBounds",
+                                      it[2], f"{i} >= {n}")
+                if not self.agg_mut.get(base, False):
+                    raise Rt2Sa3Error("ImmutableAssign", t[2],
+                                      t[1])
+                pre = []
+                e = self.expr(pre)
+                self.check_scalar(e, t[2], "tuple element")
+                self.expect(";")
+                target = f"{base}_{i}"
+                if op in COMPOUND_EXPAND:
+                    return [pad + l for l in pre] + \
+                        [f"{pad}{target} = {target} "
+                         f"{COMPOUND_EXPAND[op]} ({e})"]
+                return [pad + l for l in pre] + \
+                    [f"{pad}{target} {op} ({e}) + 0" if op == "="
+                     else f"{pad}{target} {op} {e}"]
+            # batch10: tuple struct .N write (var / self / ref);
+            # immutable var receiver is sa3 ImmutableAssign on
+            # the field store, same as a named field write.
+            recv = self.next()
+            self.next()  # .
             it = self.next()
             op = self.next()[0]
             i = int(it[1])
-            if i >= n:
-                raise Rt2Sa3Error("TupleIndexOutOfBounds", it[2],
-                                  f"{i} >= {n}")
-            if not self.agg_mut.get(base, False):
-                raise Rt2Sa3Error("ImmutableAssign", t[2], t[1])
+            if recv[1] == "self" and self.self_info is not None:
+                sname, skind, _fields = self.self_info
+                if sname not in self.tuple_structs:
+                    raise Rt2Sa3Error("TupleIndexUnsupported",
+                                      recv[2], "self")
+                if skind == "ref":
+                    raise Rt2Sa3Error(
+                        "BorrowMutateUnsupported", recv[2],
+                        "&self method writes self element")
+                if i >= self.tuple_structs[sname]:
+                    raise Rt2Sa3Error("TupleIndexOutOfBounds",
+                                      it[2], f"{sname}.{i}")
+                pre = []
+                e = self.expr(pre)
+                self.check_scalar(e, it[2], "tuple struct element")
+                self.expect(";")
+                lines = self.scalar_write_lines(
+                    pre, ("selffield", f"_{i}"), e, op, it[2])
+                return [pad + l for l in pre] + \
+                    [pad + l for l in lines]
+            rmarker, rinfo = self.lookup_ref(recv[1])
+            if rinfo is not None:
+                if rinfo["kind"] not in ("refstruct",
+                                         "refmutstruct") or \
+                        rinfo["sname"] not in self.tuple_structs:
+                    raise Rt2Sa3Error("TupleIndexUnsupported",
+                                      recv[2], recv[1])
+                self.ref_usable(recv[1], rmarker, rinfo, recv[2])
+                if not rinfo["mut_borrow"]:
+                    raise Rt2Sa3Error(
+                        "BorrowMutateUnsupported", it[2],
+                        f"{recv[1]}.{i} writes through a "
+                        "shared reference")
+                if i >= self.tuple_structs[rinfo["sname"]]:
+                    raise Rt2Sa3Error("TupleIndexOutOfBounds",
+                                      it[2],
+                                      f"{rinfo['sname']}.{i}")
+                pre = []
+                e = self.expr(pre)
+                self.check_scalar(e, it[2], "tuple struct element")
+                self.expect(";")
+                lines = self.struct_field_write_lines(
+                    pre, rinfo["target"], rinfo["sname"],
+                    f"_{i}", e, op, it[2])
+                return [pad + l for l in pre] + \
+                    [pad + l for l in lines]
+            found, vty = self.lookup_var(recv[1])
+            if not found or vty is None or \
+                    vty not in self.tuple_structs:
+                raise Rt2Sa3Error("TupleIndexUnsupported",
+                                  recv[2], recv[1])
+            if i >= self.tuple_structs[vty]:
+                raise Rt2Sa3Error("TupleIndexOutOfBounds",
+                                  it[2], f"{vty}.{i}")
+            self.check_no_live_borrow(
+                self.root_of(recv[1]), it[2], f"{recv[1]}.{i}")
+            emitted = self.lookup_local(recv[1]) or recv[1]
             pre = []
             e = self.expr(pre)
-            self.check_scalar(e, t[2], "tuple element")
+            self.check_scalar(e, it[2], "tuple struct element")
             self.expect(";")
-            target = f"{base}_{i}"
-            if op in COMPOUND_EXPAND:
-                return [pad + l for l in pre] + \
-                    [f"{pad}{target} = {target} "
-                     f"{COMPOUND_EXPAND[op]} ({e})"]
-            return [pad + l for l in pre] + \
-                [f"{pad}{target} {op} ({e}) + 0" if op == "="
-                 else f"{pad}{target} {op} {e}"]
+            if self.ty_of(e) is not None or \
+                    self.agg_kind_of_text(e) is not None:
+                raise Rt2Sa3Error(
+                    "StructFieldTypeMismatch", it[2],
+                    f"{recv[1]}.{i} is i64-class")
+            lines = [pad + l for l in pre]
+            if op == "=":
+                if not re.fullmatch(
+                        r"[A-Za-z_][A-Za-z0-9_]*|\d+", e):
+                    tmp = self.fresh()
+                    lines.append(f"{pad}let {tmp} = {e}")
+                    e = tmp
+                lines.append(f"{pad}{emitted}._{i} = {e}")
+            else:
+                tmp = self.fresh()
+                lines.append(
+                    f"{pad}let mut {tmp} = {emitted}._{i}")
+                if op in COMPOUND_EXPAND:
+                    lines.append(
+                        f"{pad}{tmp} = {tmp} "
+                        f"{COMPOUND_EXPAND[op]} ({e})")
+                else:
+                    lines.append(f"{pad}{tmp} {op} {e}")
+                lines.append(f"{pad}{emitted}._{i} = {tmp}")
+            return lines
         if t[0] == "ID" and self.peek(1)[0] == "[" and \
                 self.lookup_agg(t[1])[1] == "array":
             # a[idx] op= e ; scan for the matching ] then op
@@ -16312,8 +18919,9 @@ class Parser:
                         f"{recv[1]}.{field[1]} writes through "
                         "a shared reference")
                 sname = rinfo["sname"]
-                if field[1] not in [x for x, _ in
-                                    self.structs[sname]]:
+                if sname in self.tuple_structs or \
+                        field[1] not in [x for x, _ in
+                                         self.structs[sname]]:
                     raise Rt2Sa3Error(
                         "StructUnknownField", field[2],
                         f"{sname}.{field[1]}")
@@ -16375,6 +18983,12 @@ class Parser:
                 raise Rt2Sa3Error("EnumVariantAssign", t[2], name)
             if local is None and name in self.enums:
                 raise Rt2Sa3Error("EnumTypeAssign", t[2], name)
+            if self._is_local_const(name) or (local is None and
+                    name in self.const_items or
+                    local is None and name in self.const_arrays or
+                    local is None and name in self.const_fns):
+                raise Rt2Sa3Error("ImmutableAssign", t[2],
+                                  f"{name} is const")
             found, vty = self.lookup_var(name)
             if local is not None and local in self.refs:
                 if op != "=":
@@ -18126,7 +20740,17 @@ class Parser:
                 self.lookup_local(name) is None:
             return ("case", name,
                     ("int", self.variant_of[name][1]), None, False, False)
+        if name in self.const_arrays and \
+                self.lookup_local(name) is None:
+            raise Rt2Sa3Error("ConstArrayPatternUnsupported",
+                              t[2], name)
         if name in self.consts:
+            if name in self.const_items and \
+                    not self._is_local_const(name) and \
+                    name not in self.const_vals:
+                # demand-fold (silent prescan may have skipped
+                # an erroring initializer; here it is loud)
+                self._eval_const_item(name, t[2])
             if name in self.const_vals:
                 return ("case", str(self.const_vals[name]),
                         ("int", self.const_vals[name]), None, False, False)
@@ -18947,9 +21571,33 @@ class Parser:
             if k not in ("scalar", "enum"):
                 raise Rt2Sa3Error("ArrayElemTypeUnsupported", t[2], k)
             self.expect(";")
-            ln = self.expect("INT")
+            if self.peek()[0] == "INT" and \
+                    self.peek(1)[0] == "]":
+                ln = self.next()
+                self.expect("]")
+                return "array", int(ln[1])
+            # batch10: const array length [i32; n()] / [i32; K]
+            # / [i32; A[0]] folds through the const evaluator.
+            start, depth = self.i, 0
+            while True:
+                k2 = self.peek()[0]
+                if k2 in ("(", "["):
+                    depth += 1
+                elif k2 == "]" and depth == 0:
+                    break
+                elif k2 in (")", "]"):
+                    depth -= 1
+                elif k2 == "EOF":
+                    break
+                self.next()
+            len_toks = self.toks[start:self.i]
             self.expect("]")
-            return "array", int(ln[1])
+            lv = self._eval_const_toks(len_toks)
+            if lv[1] or lv[0] < 0 or lv[0] > 100000:
+                raise Rt2Sa3Error(
+                    "ConstArrayLengthUnsupported", t[2],
+                    f"array length {lv[0]}")
+            return "array", lv[0]
         t = self.next()
         if t[0] == "ID" and t[1] == "Self" and \
                 self.current_impl is not None:
@@ -18975,6 +21623,9 @@ class Parser:
             raise Rt2Sa3Error("TraitTypeUnsupported", t[2],
                               t[1] + " as a type (dyn/impl bound "
                               "not modelled)")
+        if t[0] == "ID" and t[1] in self.tuple_aliases and \
+                self.peek()[0] not in ("<", "::"):
+            return "tuple", self.tuple_aliases[t[1]]
         if t[0] == "ID" and t[1] in self.aliases and \
                 self.peek()[0] not in ("<", "::"):
             # resolve alias chain to its target kind
@@ -18982,6 +21633,8 @@ class Parser:
             while target in self.aliases and target not in seen:
                 seen.add(target)
                 target = self.aliases[target]
+            if target in self.tuple_aliases:
+                return "tuple", self.tuple_aliases[target]
             if target in TYPES:
                 return "scalar", TYPES[target]
             if target in ("f32", "f64"):
@@ -19037,6 +21690,10 @@ class Parser:
                 raise Rt2Sa3Error(
                     "BorrowContainerUnsupported", nt[2],
                     "reference to a tuple/array")
+            if nt[0] == "ID" and nt[1] in self.tuple_aliases:
+                raise Rt2Sa3Error(
+                    "BorrowContainerUnsupported", nt[2],
+                    "reference to a tuple alias " + nt[1])
             if nt[0] != "ID":
                 raise Rt2Sa3Error("BorrowUnsupported", t[2], "&")
             # batch9: &Vec<scalar/String>, &mut Vec<..> (also
@@ -19576,6 +22233,31 @@ class Parser:
             elif t[0] == "}":
                 depth -= 1
             elif depth == 0 and t[0] == "ID" and t[1] == "struct" and \
+                    toks[i+1][0] == "ID" and toks[i+2][0] == "(":
+                # batch10: struct Jn(i32, bool); scalar elements
+                # only are registered (synthetic fields _0..);
+                # a non-scalar element is not registered here and
+                # struct_decl rejects it loudly at the decl.
+                name, elems, j, ok = toks[i+1][1], [], i + 3, True
+                while toks[j][0] != ")":
+                    if toks[j][0] == "ID" and toks[j][1] == "pub":
+                        j += 1
+                        if toks[j][0] == "(":
+                            while toks[j][0] != ")": j += 1
+                            j += 1
+                    if toks[j][0] == "ID":
+                        elems.append(toks[j][1]); j += 1
+                        if toks[j][0] == ",": j += 1
+                    else:
+                        ok = False; break
+                if ok and elems and all(
+                        self._scalar_type_name(e) for e in elems):
+                    self.tuple_structs[name] = len(elems)
+                    self.structs[name] = [
+                        (f"_{k}", "i64")
+                        for k in range(len(elems))]
+                i = j
+            elif depth == 0 and t[0] == "ID" and t[1] == "struct" and \
                     toks[i+1][0] == "ID" and toks[i+2][0] == "{":
                 name, fields, j, ok = toks[i+1][1], [], i + 3, True
                 while toks[j][0] != "}":
@@ -19690,16 +22372,34 @@ class Parser:
                         break
                 if toks[j][0] == "ID" and toks[j][1] == "struct" and \
                         toks[j + 1][0] == "ID" and \
-                        all(x in self.DERIVE_OK for x in traits):
+                        all(x in self.DERIVE_OK or x == "Drop"
+                            for x in traits):
+                    # batch10: derive(Drop) beside a real
+                    # derive does not block registering it;
+                    # Drop itself is erased-recorded in
+                    # skip_attrs_pub, never registered here
                     self.derives.setdefault(
-                        toks[j + 1][1], set()).update(traits)
+                        toks[j + 1][1], set()).update(
+                            x for x in traits
+                            if x in self.DERIVE_OK)
                 i = j
             i += 1
 
+    def _scalar_type_name(self, name):
+        """name is a scalar (i64-class) type: TYPES, a plain
+        enum, or an alias chain to one. Tuple-struct elements
+        and tuple-alias elements share this test."""
+        seen = set()
+        while name in self.aliases and name not in seen:
+            seen.add(name); name = self.aliases[name]
+        return name in TYPES or (name in self.enums and
+                                 name not in self.payload_enums)
+
     def prescan_aliases(self):
         """type Name = Target; at top level (scalar/enum/struct
-        target or alias chain). Generic/container alias is not
-        registered; item() rejects it loudly."""
+        target or alias chain) and, batch10, type Place =
+        (i32, i32); scalar tuple alias. Generic/container
+        alias is not registered; item() rejects it loudly."""
         toks, depth, i = self.toks, 0, 0
         while i < len(toks):
             t = toks[i]
@@ -19710,7 +22410,30 @@ class Parser:
                     toks[i+3][0] == "ID" and toks[i+4][0] == ";":
                 self.aliases[toks[i+1][1]] = toks[i+3][1]
                 i += 4
+            elif depth == 0 and t[0] == "ID" and t[1] == "type" and \
+                    toks[i+1][0] == "ID" and toks[i+2][0] == "=" and \
+                    toks[i+3][0] == "(":
+                elems, j, ok = [], i + 4, True
+                while toks[j][0] != ")":
+                    if toks[j][0] == "ID":
+                        elems.append(toks[j][1]); j += 1
+                        if toks[j][0] == ",": j += 1
+                    else:
+                        ok = False; break
+                if ok and toks[j + 1][0] == ";" and \
+                        len(elems) >= 2 and all(
+                            self._scalar_type_name(e)
+                            for e in elems):
+                    self.tuple_aliases[toks[i+1][1]] = len(elems)
+                i = j
             i += 1
+        # alias-to-tuple-alias chains: type P2 = Place;
+        for name, target in list(self.aliases.items()):
+            seen, cur = set(), target
+            while cur in self.aliases and cur not in seen:
+                seen.add(cur); cur = self.aliases[cur]
+            if cur in self.tuple_aliases:
+                self.tuple_aliases[name] = self.tuple_aliases[cur]
 
     def _arity_at(self, open_idx):
         toks, depth, arity, j = self.toks, 0, 0, open_idx
@@ -19925,6 +22648,8 @@ class Parser:
             while name in self.aliases and name not in seen:
                 seen.add(name)
                 name = self.aliases[name]
+            if name in self.tuple_aliases:
+                return "tuple", self.tuple_aliases[name]
             if name in self.unions:
                 return "union", name
             if name in self.structs:
@@ -20434,6 +23159,15 @@ class Parser:
         if len(vals) != 1:
             raise Rt2Sa3Error("TypeUnsupported", line,
                               " ".join(vals))
+        if head in self.tuple_aliases:
+            if slot:
+                raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
+                                  line, vals[0])
+            if not is_return:
+                raise Rt2Sa3Error("TupleParamUnsupported", line,
+                                  vals[0])
+            # tuple-alias return via fam-ret aggregate ABI
+            return
         if head == "Self" or head in self.structs:
             if slot:
                 raise Rt2Sa3Error("EnumPayloadTypeUnsupported",
@@ -20556,6 +23290,8 @@ class Parser:
         if name == "Self" and struct_name is not None:
             return "struct", struct_name
         name = self._resolve_alias(name)
+        if name in self.tuple_aliases:
+            return "tuple", self.tuple_aliases[name]
         if name in self.structs:
             return "struct", name
         if name in self.payload_enums or name in self.builtins:
@@ -20593,6 +23329,8 @@ class Parser:
             return ("string", "str")
         if head in self.structs:
             return ("struct", head)
+        if head in self.tuple_aliases and len(vals) == 1:
+            return ("tuple", self.tuple_aliases[head])
         nk = self._nested_kind_of_vals(vals)
         if nk is not None:
             return nk
@@ -21647,8 +24385,19 @@ class Parser:
                 ar, cret = self._fn_arity_ret(
                     tyseg, a + colon + 1)
                 kinds.append(("closure", ar, cret))
+            elif head in self.tuple_aliases and len(tyseg) == 1:
+                kinds.append(("tuple",
+                              self.tuple_aliases[head]))
             elif tyseg and tyseg[0][0] == "(":
-                kinds.append(("tuple", 0))
+                _d, _commas = 0, 0
+                for _x in tyseg:
+                    if _x[0] in ("(", "[", "<"):
+                        _d += 1
+                    elif _x[0] in (")", "]", ">"):
+                        _d -= 1
+                    elif _x[0] == "," and _d == 1:
+                        _commas += 1
+                kinds.append(("tuple", _commas + 1))
             elif tyseg and tyseg[0][0] == "[":
                 kinds.append(("array", 0))
             elif head in ("f32", "f64") and len(tyseg) == 1:
@@ -21739,10 +24488,10 @@ class Parser:
     def program(self):
         self.prescan_io_imports()
         self.prescan_enums()
+        self.prescan_aliases()
         self.prescan_structs()
         self.prescan_unions()
         self.prescan_derives()
-        self.prescan_aliases()
         self.register_builtins()
         if "Vec" in self.structs or "Vec" in self.enums or \
                 "Vec" in self.aliases:
@@ -21776,6 +24525,11 @@ class Parser:
                                 "boxdynfn") for k in sig):
                     self.closure_fns[toks[i+1][1]] = {
                         "index": i, "sig": sig, "arity": arity}
+        # batch10 fam-const: register/validate const fns, fold
+        # const arrays, silently fold scalar const items so
+        # const contexts (array length, const initializer,
+        # match pattern) resolve order-free.
+        self.prescan_consts()
         # hoist enum decls first: sa3 registers variants/types
         # sequentially, so every fn header/body must come after.
         # Values are emitted explicitly (auto-inc already computed).
@@ -21873,7 +24627,14 @@ class Parser:
         lexicographic cmp generated by the transpiler; prescan
         registered the set) and recorded pending so a derive in
         front of anything else rejects loudly at that item.
-        cfg/macro_use/unconfined/other derive traits stay loud."""
+        batch10 fam-cfg: #[unconfined]/#[total] (proof surface)
+        and #[derive(Drop)] are erased with a recorded comment
+        in the sa3 output (unproved caliber; Drop trait / drop
+        order NOT modelled -- see the batch10 section header).
+        A #[cfg] reaching here is a false/unknown cfg on a
+        non-item (items are stripped at token level) and
+        rejects CfgUnsupported; macro_use and other derive
+        traits stay AttributeUnsupported loud."""
         while True:
             if self.peek()[0] == "#":
                 line = self.next()[2]
@@ -21881,12 +24642,15 @@ class Parser:
                 name = self.expect("ID")
                 if name[1] == "derive":
                     self.expect("(")
+                    drop = False
                     while True:
                         tr = self.expect("ID")
-                        if tr[1] not in self.DERIVE_OK:
+                        if tr[1] not in self.DERIVE_OK and \
+                                tr[1] != "Drop":
                             raise Rt2Sa3Error(
                                 "AttributeUnsupported", line,
                                 "#[derive(" + tr[1] + ")]")
+                        drop = drop or tr[1] == "Drop"
                         self.pending_derives.append((tr[1], line))
                         if not self.accept(","):
                             break
@@ -21894,7 +24658,57 @@ class Parser:
                             break
                     self.expect(")")
                     self.expect("]")
+                    if drop:
+                        self.out.append(
+                            "// rt2sa3: #[derive(Drop)] "
+                            f"erased-recorded at line {line} "
+                            "(Drop trait/drop order NOT "
+                            "modelled; i64-class scalar fields "
+                            "only, runtime drop is a no-op "
+                            "in the flat model)")
                     continue
+                if name[1] in ("unconfined", "total"):
+                    if self.peek()[0] != "]":
+                        raise Rt2Sa3Error(
+                            "AttributeUnsupported", line,
+                            "#[" + name[1] + "(...)] form "
+                            "(only bare #[" + name[1] +
+                            "] proof marker erased-recorded)")
+                    self.expect("]")
+                    self.out.append(
+                        f"// rt2sa3: #[{name[1]}] "
+                        f"erased-recorded at line {line} "
+                        "(proof surface, unproved; no "
+                        "runtime semantics modelled)")
+                    continue
+                if name[1] == "cfg":
+                    inner = [name]
+                    depth = 0
+                    while True:
+                        tk = self.next()
+                        if tk[0] == "EOF":
+                            raise Rt2Sa3Error(
+                                "CfgUnsupported", line,
+                                "unterminated #[cfg")
+                        if tk[0] == "]" and depth == 0:
+                            break
+                        if tk[0] in _CFG_OPEN:
+                            depth += 1
+                        elif tk[0] in _CFG_CLOSE:
+                            depth -= 1
+                        inner.append(tk)
+                    val = _cfg_attr_value(inner, line)
+                    if val is True:
+                        continue
+                    raise Rt2Sa3Error(
+                        "CfgUnsupported", line,
+                        "#[cfg(" + _cfg_text(inner[2:-1]) +
+                        ")] on a non-item (field/statement/"
+                        "etc.) is not stripped in this "
+                        "transpiler" if val is False else
+                        "#[cfg(" + _cfg_text(inner[2:-1]) +
+                        ")] predicate value unknown in this "
+                        "transpiler (not guessed)")
                 if name[1] not in ("allow", "inline", "cold",
                                    "must_use", "deprecated"):
                     raise Rt2Sa3Error("AttributeUnsupported", line,
@@ -21938,8 +24752,73 @@ class Parser:
         if self.peek()[0] == "<":
             raise Rt2Sa3Error("GenericUnsupported", self.peek()[2], name[1])
         if self.peek()[0] == "(":
-            raise Rt2Sa3Error("StructTupleUnsupported", self.peek()[2],
-                              name[1])
+            # batch10: struct Jn(i32, bool); scalar elements,
+            # synthetic fields _0.._n-1 (prescan registered the
+            # same shape so use-before-decl works); construction
+            # Jn(..) and .N access are the tuple surface, every
+            # other struct path (param/return/copy/impl) is
+            # shared. Non-scalar element stays loud, named by
+            # the same vocabulary as a struct field.
+            self.next()
+            elems = []
+            while self.peek()[0] != ")":
+                self.skip_attrs_pub()
+                if self.pending_derives:
+                    tr, line = self.pending_derives[0]
+                    raise Rt2Sa3Error(
+                        "AttributeUnsupported", line,
+                        "#[derive(" + tr + ")] only on a struct")
+                ft = self.peek()
+                if ft[0] == "&":
+                    raise Rt2Sa3Error(
+                        "BorrowFieldUnsupported", ft[2],
+                        f"{name[1]}.{len(elems)}: reference "
+                        "element")
+                if ft[0] != "ID":
+                    raise Rt2Sa3Error(
+                        "StructTupleElemTypeUnsupported", ft[2],
+                        f"{name[1]}.{len(elems)}: {ft[1]!r} "
+                        "(scalar elements only)")
+                self.next()
+                if self.peek()[0] == "<":
+                    raise Rt2Sa3Error(
+                        "StructTupleElemTypeUnsupported", ft[2],
+                        f"{name[1]}.{len(elems)}: {ft[1]}<...> "
+                        "element not flattened")
+                target = ft[1]
+                while target in self.aliases:
+                    target = self.aliases[target]
+                if target in ("f32", "f64"):
+                    raise Rt2Sa3Error(
+                        "FloatFieldUnsupported", ft[2],
+                        f"{name[1]}.{len(elems)}: float tuple "
+                        "struct element not modelled")
+                if not self._scalar_type_name(ft[1]):
+                    raise Rt2Sa3Error(
+                        "StructTupleElemTypeUnsupported", ft[2],
+                        f"{name[1]}.{len(elems)}: {ft[1]} "
+                        "(scalar i64-class elements only; "
+                        "struct/tuple/container element not "
+                        "flattened)")
+                elems.append(ft[1])
+                if not self.accept(","): break
+                if self.peek()[0] == ")": break
+            self.expect(")")
+            self.expect(";")
+            if not elems:
+                raise Rt2Sa3Error(
+                    "StructTupleEmptyUnsupported", name[2],
+                    name[1] + "() (unit tuple struct not "
+                    "modelled)")
+            fields = [(f"_{k}", "i64")
+                      for k in range(len(elems))]
+            self.tuple_structs[name[1]] = len(elems)
+            self.structs[name[1]] = fields
+            self.declared.add(name[1])
+            inner = ", ".join(f"{f}: {ft}" for f, ft in fields)
+            self.decl_out.append(
+                f"struct {name[1]} {{ {inner} }}")
+            return
         if self.peek()[0] == ";":
             raise Rt2Sa3Error("StructUnitUnsupported", self.peek()[2],
                               name[1])
@@ -22363,10 +25242,23 @@ class Parser:
                         "DynVecParamUnsupported", p[2],
                         f"{p[1]}: Vec<dyn Fn(..)> parameter "
                         "not modelled (local binding only)")
-                elif kind in ("tuple", "array"):
+                elif kind == "tuple":
+                    # batch10: scalar tuple param, element slots
+                    # in, rebuilt in the callee (by-value copy,
+                    # same caliber as struct/payload params)
+                    base = self.declare_agg(
+                        p[1], p[2], "tuple", pty, pmut)
+                    param_env[p[1]] = None
+                    kw = "let mut" if pmut else "let"
+                    for i in range(pty):
+                        pname = f"__rt_tp_{p[1]}_{i}"
+                        params.append(f"{pname}: i64")
+                        prologue.append(
+                            f" {kw} {base}_{i} = {pname} + 0")
+                elif kind == "array":
                     raise Rt2Sa3Error(
-                        kind.capitalize() + "ParamUnsupported", p[2],
-                        f"{p[1]}: {kind} {pty}")
+                        "ArrayParamUnsupported", p[2],
+                        f"{p[1]}: array {pty}")
                 elif kind in REF_KINDS:
                     param_env[p[1]] = None
                     self.bind_ref_param(p[1], p[2], pmut, kind,
@@ -23056,6 +25948,9 @@ class Parser:
                 finally:
                     self.unsafe_depth -= 1
                 return
+            if nt[0] == "ID" and nt[1] == "const":
+                raise Rt2Sa3Error("ConstFnUnsafeUnsupported",
+                                  t[2], "unsafe const fn")
             if nt[0] == "ID" and nt[1] in ("impl", "trait",
                                            "extern"):
                 raise Rt2Sa3Error(
@@ -23157,14 +26052,57 @@ class Parser:
                 raise Rt2Sa3Error("TypeAliasGenericUnsupported",
                                   self.peek()[2], name[1])
             self.expect("=")
+            if self.peek()[0] == "(":
+                # batch10: type Place = (i32, i32); scalar
+                # tuple alias only (prescan registered the same
+                # shape); any other tuple element is the loud
+                # TypeAliasUnsupported it was before.
+                self.next()
+                elems = []
+                while self.peek()[0] != ")":
+                    et = self.peek()
+                    if et[0] != "ID" or \
+                            not self._scalar_type_name(et[1]):
+                        raise Rt2Sa3Error(
+                            "TypeAliasUnsupported", et[2],
+                            name[1] + " = (" + repr(et[1]) +
+                            ", ...): only scalar tuple alias")
+                    self.next()
+                    if self.peek()[0] == "<":
+                        raise Rt2Sa3Error(
+                            "TypeAliasUnsupported", et[2],
+                            name[1] + " = (" + et[1] +
+                            "<...>, ...)")
+                    elems.append(et[1])
+                    if not self.accept(","): break
+                    if self.peek()[0] == ")": break
+                self.expect(")")
+                self.expect(";")
+                if len(elems) < 2:
+                    raise Rt2Sa3Error(
+                        "TupleArityUnsupported", name[2],
+                        name[1] + ": tuple alias needs >= 2 "
+                        "elements")
+                self.tuple_aliases[name[1]] = len(elems)
+                return
             if self.peek()[0] != "ID" or self.peek(1)[0] != ";":
                 raise Rt2Sa3Error("TypeAliasUnsupported",
                                   self.peek()[2], name[1])
             target = self.next()
             self.expect(";")
+            if target[1] in self.tuple_aliases:
+                self.tuple_aliases[name[1]] = \
+                    self.tuple_aliases[target[1]]
+                self.aliases[name[1]] = target[1]
+                return
             resolved = target[1]
             while resolved in self.aliases:
                 resolved = self.aliases[resolved]
+            if resolved in self.tuple_aliases:
+                self.tuple_aliases[name[1]] = \
+                    self.tuple_aliases[resolved]
+                self.aliases[name[1]] = target[1]
+                return
             if resolved not in TYPES and resolved not in self.enums \
                     and resolved not in self.structs and \
                     resolved not in ("String", "f32", "f64"):
@@ -23346,6 +26284,11 @@ class Parser:
                             "TraitAssocTypeUnsupported",
                             self.peek()[2], trait + "::type")
                     if self.at_kw("const"):
+                        if self.peek(1)[1] == "fn":
+                            raise Rt2Sa3Error(
+                                "ConstFnImplUnsupported",
+                                self.peek()[2],
+                                "const fn method not modelled")
                         raise Rt2Sa3Error(
                             "TraitAssocConstUnsupported",
                             self.peek()[2], trait + "::const")
@@ -23382,6 +26325,15 @@ class Parser:
             self.expect("{")
             while self.peek()[0] != "}":
                 self.skip_attrs_pub()
+                if self.at_kw("const"):
+                    if self.peek(1)[1] == "fn":
+                        raise Rt2Sa3Error(
+                            "ConstFnImplUnsupported",
+                            self.peek()[2],
+                            "const fn method not modelled")
+                    raise Rt2Sa3Error(
+                        "ImplAssocConstUnsupported",
+                        self.peek()[2], sname[1] + "::const")
                 if not self.at_kw("fn"):
                     raise Rt2Sa3Error("ImplUnsupported",
                                       self.peek()[2],
@@ -23408,6 +26360,18 @@ class Parser:
             self.expect("}")
             return
         if self.at_kw("const"):
+            if self.peek(1)[0] == "ID" and \
+                    self.peek(1)[1] == "unsafe":
+                raise Rt2Sa3Error("ConstFnUnsafeUnsupported",
+                                  t[2], "const unsafe fn")
+            if self.peek(1)[0] == "ID" and \
+                    self.peek(1)[1] == "fn":
+                # batch10: const fn, scalar subset validated in
+                # prescan; emitted as an ordinary fn so runtime
+                # calls work, const contexts fold separately.
+                self.next()  # const
+                self.fn_item()
+                return
             # top-level const: same lowering as stmt const, hoisted
             # into decl_out (before fns; after struct decls).
             save_out = self.out
@@ -23451,7 +26415,14 @@ class Parser:
         raise Rt2Sa3Error("ItemUnsupported", t[2], repr(t[1]))
 
 def transpile(src):
-    return Parser(desugar_let_patterns(expand_macros(lex(src)))).program()
+    # batch10 fam-cfg: strip false-cfg items before macro
+    # expansion (a cfg'd-out macro_rules defines nothing, a
+    # cfg'd-out item is not macro-expanded) and again after
+    # it (macro-generated cfg items); prescans in Parser then
+    # never register a stripped item.
+    toks = strip_cfg_items(expand_macros(
+        strip_cfg_items(lex(src))))
+    return Parser(desugar_let_patterns(toks)).program()
 
 if __name__ == "__main__":
     src = open(sys.argv[1]).read() if len(sys.argv) > 1 else sys.stdin.read()
