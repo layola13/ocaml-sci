@@ -12,6 +12,9 @@ use crate::interp_part2::*;
 use crate::interp_part3::*;
 use crate::interp_part4::*;
 use crate::interp_part1::{Tvalue::*, OcamlExn::*};
+use crate::syntax::value::*;
+use crate::syntax::body::*;
+use crate::sa_types::PrimType::*;
 
 // interp_exec fragment 1: mechanical OCaml -> Rattle transcription
 // Source: lib/interp.ml lines 13784-19000, epoch115 base.
@@ -61,8 +64,11 @@ pub fn exec(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
         panic!("Panic_exn: {}: {}", 108, "call stack overflow".to_string())
     };
     // ---- OCaml line 13790 ----
+    // Clone the Rc handle for the closure so `it` stays usable
+    // in the Err arm and after the match (OCaml shares it).
+    let it_c = it.clone();
     let result = match ocaml_try(|| {
-        exec_body(it, fsig, args)
+        exec_body(it_c, fsig, args)
     }) { /* TODO-RS Q1: exception mechanism */
         Ok(__v) => __v,
         Err(__e) => match __e {
@@ -82,7 +88,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
     // ---- OCaml line 13800 ----
     let m = (it).borrow().m.clone();
     // ---- OCaml line 13801 ----
-    let (lo, hi) = func_range(m, fsig);
+    let (lo, hi) = func_range(&m, &fsig);
     // ---- OCaml line 13802 ----
     let frame = hashtbl_create(32);
     // ---- OCaml line 13803 ----
@@ -126,7 +132,7 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
             },
             // ---- OCaml line 13824 ----
             None => {
-                I64
+                PrimType::I64
             },
         }
     };
@@ -139,15 +145,15 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
             },
             // ---- OCaml line 13828 ----
             Const_ref(_) | Text_lit(_) => {
-                Ptr
+                PrimType::Ptr
             },
             // ---- OCaml line 13829 ----
             Float_lit(_) => {
-                F64
+                PrimType::F64
             },
             // ---- OCaml line 13830 ----
             Imm(_) | Imm_u(_) => {
-                I64
+                PrimType::I64
             },
         }
     };
@@ -1159,7 +1165,8 @@ pub fn exec_body(it: Interp, fsig: FuncSig, args: Vec<Tvalue>) -> Tvalue {
                             OcamlExn::Not_found => {
                                 false
                             },
-                        },
+                                                    __other => ocaml_reraise(__other),
+},
                     }));
                     if empty_template {
                         { let __v = deref_clone(&(pc)) + 1; *(pc).borrow_mut() = __v; }
@@ -2415,7 +2422,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 OcamlExn::Pg_proto => {
                     ()
                 },
-            },
+                            __other => ocaml_reraise(__other),
+},
         });
         (deref_clone(&(sev)), deref_clone(&(code)), deref_clone(&(msg)), deref_clone(&(det)))
     };
@@ -2440,7 +2448,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 OcamlExn::Pg_proto => {
                     ()
                 },
-            },
+                            __other => ocaml_reraise(__other),
+},
         }
     };
     // Drain until ReadyForQuery. collect fills the result set.
@@ -3099,7 +3108,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                     OcamlExn::Invalid_argument(_) => {
                         VInt(0)
                     },
-                },
+                                    __other => ocaml_reraise(__other),
+},
             })
         },
         // ---- OCaml line 15327 ----
@@ -6759,7 +6769,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         (c).borrow_mut().my_dead = true;
                                         VInt(((-5)))
                                     },
-                                },
+                                                                    __other => ocaml_reraise(__other),
+},
                             }
                         }
                     },
@@ -6869,7 +6880,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                     (c).borrow_mut().my_dead = true;
                                     VInt(((-5)))
                                 },
-                            },
+                                                            __other => ocaml_reraise(__other),
+},
                         }
                     }
                 },
@@ -6920,7 +6932,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 (c).borrow_mut().my_dead = true;
                                                 VInt(((-5)))
                                             },
-                                        },
+                                                                                    __other => ocaml_reraise(__other),
+},
                                     })
                                 },
                                 // ---- OCaml line 17527 ----
@@ -7029,7 +7042,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 (c).borrow_mut().my_dead = true;
                                                 VInt(((-5)))
                                             },
-                                        },
+                                                                                    __other => ocaml_reraise(__other),
+},
                                     })
                                 },
                                 // ---- OCaml line 17602 ----
@@ -7238,7 +7252,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 (c).borrow_mut().my_dead = true;
                                                 VInt(((-5)))
                                             },
-                                        },
+                                                                                    __other => ocaml_reraise(__other),
+},
                                     }
                                 }
                             },
@@ -7653,7 +7668,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 OcamlExn::Pg_server => {
                                                     12
                                                 },
-                                            },
+                                                                                            __other => ocaml_reraise(__other),
+},
                                         };
                                         if (auth_rc != 0) {
                                             (match ocaml_try(|| {
@@ -7762,7 +7778,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                         OcamlExn::Not_found => {
                                             VInt(7)
                                         },
-                                    },
+                                                                            __other => ocaml_reraise(__other),
+},
                                 }
                             }
                         },
@@ -7975,7 +7992,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 (c).borrow_mut().pg_dead = true;
                                                 VInt(6)
                                             },
-                                        },
+                                                                                    __other => ocaml_reraise(__other),
+},
                                     }
                                 }
                             },
@@ -8092,7 +8110,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                     (c).borrow_mut().pg_dead = true;
                                                     VInt(7)
                                                 },
-                                            },
+                                                                                            __other => ocaml_reraise(__other),
+},
                                         }
                                     }
                                 },
@@ -8294,7 +8313,8 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                                                 (c).borrow_mut().pg_dead = true;
                                                 VInt(6)
                                             },
-                                        },
+                                                                                    __other => ocaml_reraise(__other),
+},
                                     }
                                 }
                             }

@@ -696,7 +696,8 @@ pub fn y_parse_quoted_gathered(p: YParser, first_text: String, line_no: i64, col
                                     loop_(())
                                 }
                             }, __other => ocaml_reraise(__other)
-                        }
+                        
+}
                     }
                 }
             });
@@ -1337,7 +1338,8 @@ pub fn y_flow_parse_atom(p: YParser, cur: YCursor) -> (Tval, Option<String>) {
                             OcamlExn::Yaml_unterminated => {
                                 y_fail_at((cur.clone()).borrow().yc_line.clone(), (cur.clone()).borrow().yc_col.clone(), "unterminated quoted scalar".to_string())
                             }, __other => ocaml_reraise(__other)
-                        }
+                        
+}
                     };
                     (y_string(text.clone()), Some(text.clone()))
                 }
@@ -1780,7 +1782,8 @@ pub fn yaml_parse_document(src: String, index: Option<i64>) -> Result<Tval, Stri
             OcamlExn::Yaml_fail(msg) => {
                 Err(msg.clone())
             }, __other => ocaml_reraise(__other)
-        }
+        
+}
     }
 }
 pub fn yaml_count_documents(src: String) -> Result<i64, String> {
@@ -1794,7 +1797,8 @@ pub fn yaml_count_documents(src: String) -> Result<i64, String> {
             OcamlExn::Yaml_fail(msg) => {
                 Err(msg.clone())
             }, __other => ocaml_reraise(__other)
-        }
+        
+}
     }
 }
 pub fn yaml_parse_index(seg: String) -> Option<i64> {
@@ -2546,7 +2550,8 @@ pub fn yaml_to_json_doc(doc: TomlDoc) -> Result<String, ()> {
                 OcamlExn::Yaml_nonfinite => {
                     Err(())
                 }, __other => ocaml_reraise(__other)
-            }
+            
+}
         }
     }
 }
@@ -5046,7 +5051,9 @@ pub fn mp_extract_boundary(ct: String) -> Option<String> {
                             OcamlExn::Not_found => {
                                 -(1)
                             }
-                        }
+                        
+                            __other => ocaml_reraise(__other),
+}
                     }
                     {
                         -1 => {
@@ -5238,14 +5245,17 @@ pub fn http_recv_chunk(fd: Fd) -> String {
     }
 }
 pub fn ws_plain_transport(fd: Fd) -> WsTransport {
+    let fd__cap_send = fd.clone();
+    let fd__cap_recv = fd.clone();
+    let fd__cap_close = fd.clone();
     WsTransport {
-        wt_send: Rc::new(|s: String| {
-            http_send_all(fd.clone(), s.clone())
-        }), wt_recv: Rc::new(|_unit| {
-            http_recv_chunk(fd.clone())
-        }), wt_close: Rc::new(|_unit| {
+        wt_send: Rc::new(move |s: String| {
+            http_send_all(fd__cap_send.clone(), s.clone())
+        }), wt_recv: Rc::new(move || {
+            http_recv_chunk(fd__cap_recv.clone())
+        }), wt_close: Rc::new(move || {
             match ocaml_try(|| {
-                unix_close(fd.clone())
+                unix_close(fd__cap_close.clone())
             }) {
                 Ok(__v) => __v, Err(__e) => match __e {
                     _ => {
@@ -5253,7 +5263,7 @@ pub fn ws_plain_transport(fd: Fd) -> WsTransport {
                     }
                 }
             }
-        }), wt_fd: Some(fd.clone()), wt_pending: Rc::new(|_unit| {
+        }), wt_fd: Some(fd.clone()), wt_pending: Rc::new(move || {
             false
         })
     }
@@ -5570,7 +5580,8 @@ pub fn http_read_body(fd: Fd, initial: String, body_start: i64, clen: i64, chunk
                             OcamlExn::End_of_file => {
                                 false
                             }, __other => ocaml_reraise(__other)
-                        }
+                        
+}
                     }
                 }
                 else {
@@ -6350,7 +6361,8 @@ pub fn env_opt(k: String) -> Option<String> {
             OcamlExn::Not_found => {
                 None
             }, __other => ocaml_reraise(__other)
-        }
+        
+}
     }
 }
 pub fn env_lookup(it: Interp, k: String) -> Option<String> {
@@ -6405,15 +6417,18 @@ pub fn proc_self_args(_unit: ()) -> Vec<String> {
                         let mut chunk = bytes_create(4096);
                         {
                             /* TODO-RS: recursive local closure (BEAR Q7) */
+                            let fd__cap = fd.clone();
+                            let buf__cap = buf.clone();
+                            let chunk__cap = chunk.clone();
                             let loop___slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> () + Drop>>>> = Rc::new(RefCell::new(None));
                             let loop___self = loop___slot.clone();
                             let loop_: Rc<dyn Fn(()) -> () + Drop> = Rc::new(move |_unit| {
                                 let loop_ = loop___self.borrow().clone().unwrap();
                                 {
-                                    let mut n = unix_read(fd.clone(), chunk.clone(), 0, 4096);
+                                    let mut n = unix_read(fd__cap.clone(), chunk__cap.clone(), 0, 4096);
                                     if (n.clone() > 0) {
                                         {
-                                            buffer_add_substring(&(buf.clone()), &(bytes_sub_string(&(chunk.clone()), 0, n.clone())), 0, n.clone());
+                                            buffer_add_substring(&(buf__cap.clone()), &(bytes_sub_string(&(chunk__cap.clone()), 0, n.clone())), 0, n.clone());
                                             loop_(())
                                         };
                                     }
@@ -6487,7 +6502,9 @@ pub fn split_keep_empty(s: String, sep: char) -> Vec<String> {
                                 OcamlExn::Not_found => {
                                     (n.clone() + 1)
                                 }
-                            }
+                            
+                                __other => ocaml_reraise(__other),
+}
                         };
                         if (j.clone() > n.clone()) {
                             list_rev(&(cons(string_sub(&(s.clone()), i.clone(), (n.clone() - i.clone())), acc.clone())))

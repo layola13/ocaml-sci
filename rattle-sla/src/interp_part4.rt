@@ -613,7 +613,10 @@ pub fn proc_try_wait(st: ProcSt) -> (bool, i64) {
         let pid = st.borrow().pp_pid;
         // Unix.WNOHANG flag = 1 in the p4 flag encoding (TODO-RS).
         match p4_unix_waitpid(vec![1], pid) {
-            (0, _) => (false, 0),
+            // UnixProcessStatus has no Drop derive (interp_part1);
+            // consume the ignored WNOHANG status via the pure
+            // proc_raw_of_status instead of discarding it.
+            (0, wst) => { let _ = proc_raw_of_status(wst); (false, 0) },
             (_, wst) => {
                 let raw = proc_raw_of_status(wst);
                 *status.borrow_mut() = raw;
@@ -723,16 +726,19 @@ pub fn proc_spawn_common(it: Interp, argv: Vec<String>,
                 Err(OcamlExn::Unix_error(ecode, _, _)) => {
                     let _ = ocaml_try(|| {
                         let buf = p4_bytes_create(4);
-                        let code = match ecode.as_str() {
-                            "ENOENT" => 2,
-                            "EACCES" => 13,
-                            "EPERM" => 1,
-                            "EINVAL" => 22,
-                            "ENOTDIR" => 20,
-                            "EISDIR" => 21,
-                            "ELOOP" => 40,
-                            "ENAMETOOLONG" => 36,
-                            "ECHILD" => 10,
+                        // Exact OCaml table on the enum (not
+                        // errno_of_unix_error: codes outside this
+                        // table stay 5, as transcribed).
+                        let code = match ecode {
+                            UnixErrorCode::ENOENT => 2,
+                            UnixErrorCode::EACCES => 13,
+                            UnixErrorCode::EPERM => 1,
+                            UnixErrorCode::EINVAL => 22,
+                            UnixErrorCode::ENOTDIR => 20,
+                            UnixErrorCode::EISDIR => 21,
+                            UnixErrorCode::ELOOP => 40,
+                            UnixErrorCode::ENAMETOOLONG => 36,
+                            UnixErrorCode::ECHILD => 10,
                             _ => 5,
                         };
                         p4_bytes_set(&buf, 0, code & 0xFF);
@@ -776,7 +782,12 @@ pub fn proc_spawn_common(it: Interp, argv: Vec<String>,
             36 => "ENAMETOOLONG",
             _ => "EIO",
         };
-        let _ = ocaml_try(|| { let _ = p4_unix_waitpid(Vec::new(), pid); });
+        // Reap and ignore the status; consume it via the pure
+        // proc_raw_of_status (UnixProcessStatus has no Drop).
+        let _ = ocaml_try(|| {
+            let (_, wst) = p4_unix_waitpid(Vec::new(), pid);
+            let _ = proc_raw_of_status(wst);
+        });
         if let Some(fd) = in_w.clone() {
             let _ = ocaml_try(|| p4_unix_close(fd));
         }
@@ -2268,6 +2279,7 @@ pub fn rx_class_char_pred(name: String, c: i64) -> bool {
 // rx_parse_pattern's mutually recursive closures (pos/ngroups refs)
 // become a local parser struct; method order mirrors the OCaml
 // let rec ... and ... definitions one for one.
+#[derive(Drop)]
 pub struct P4RxParser {
     pub s: String,
     pub n: i64,
@@ -2479,7 +2491,7 @@ impl P4RxParser {
                     if self.extended || first {
                         Rx_bol
                     } else {
-                        Rx_char('^' as i64)
+                        Rx_char('^')
                     }
                 } else if c == '$' as i64 {
                     let at_end = *self.pos.borrow() >= self.n
@@ -2487,13 +2499,13 @@ impl P4RxParser {
                     if self.extended || at_end {
                         Rx_eol
                     } else {
-                        Rx_char('$' as i64)
+                        Rx_char('$')
                     }
                 } else if (c == '*' as i64 || c == '+' as i64
                     || c == '?' as i64) && self.extended {
                     raise_rx_compile_error()
                 } else {
-                    Rx_char(c)
+                    Rx_char(char_chr(c))
                 }
             }
         }
@@ -2532,7 +2544,7 @@ impl P4RxParser {
         } else if c2 == 'S' as i64 {
             Rx_class(rx_space_bitmap(true))
         } else {
-            Rx_char(c2)
+            Rx_char(char_chr(c2))
         }
     }
     pub fn parse_class(&self) -> BytesT {
@@ -2714,7 +2726,7 @@ pub fn rx_compile_ast(ast: RxAst, ngroups: i64, icase: bool,
     fn pc_now(prog: &OcamlRef<Vec<RxInst>>) -> i64 {
         prog.borrow().len() as i64
     }
-    fn gen(prog: &OcamlRef<Vec<RxInst>>, __arg: RxAst) {
+    fn gen_rx(prog: &OcamlRef<Vec<RxInst>>, __arg: RxAst) {
         match __arg {
             Rx_empty => {}
             Rx_char(c) => { let _ = emit(prog, Ri_char(c)); }
@@ -2724,21 +2736,21 @@ pub fn rx_compile_ast(ast: RxAst, ngroups: i64, icase: bool,
             Rx_eol => { let _ = emit(prog, Ri_eol); }
             Rx_group(slot, body) => {
                 let _ = emit(prog, Ri_save(slot * 2));
-                gen(prog, *body);
+                gen_rx(prog, *body);
                 let _ = emit(prog, Ri_save(slot * 2 + 1));
             }
             Rx_concat(a, b) => {
-                gen(prog, *a);
-                gen(prog, *b);
+                gen_rx(prog, *a);
+                gen_rx(prog, *b);
             }
             Rx_alt(a, b) => {
                 let split_at = emit(prog, Ri_split(0, 0));
                 let branch_a = pc_now(prog);
-                gen(prog, *a);
+                gen_rx(prog, *a);
                 let jmp_at = emit(prog, Ri_jmp(0));
                 let branch_b = pc_now(prog);
                 patch(prog, split_at, Ri_split(branch_a, branch_b));
-                gen(prog, *b);
+                gen_rx(prog, *b);
                 patch(prog, jmp_at, Ri_jmp(pc_now(prog)));
             }
             Rx_repeat(body, lo, hi) => {
@@ -2746,23 +2758,23 @@ pub fn rx_compile_ast(ast: RxAst, ngroups: i64, icase: bool,
                     if lo == 0 {
                         let split_at = emit(prog, Ri_split(0, 0));
                         let body_pc = pc_now(prog);
-                        gen(prog, *body);
+                        gen_rx(prog, *body);
                         let _ = emit(prog, Ri_jmp(split_at));
                         patch(prog, split_at,
                             Ri_split(body_pc, pc_now(prog)));
                     } else {
                         for _ in 2..=lo {
-                            gen(prog, (*body).clone());
+                            gen_rx(prog, (*body).clone());
                         }
                         let body_pc = pc_now(prog);
-                        gen(prog, *body);
+                        gen_rx(prog, *body);
                         let split_at = emit(prog, Ri_split(body_pc, 0));
                         patch(prog, split_at,
                             Ri_split(body_pc, pc_now(prog)));
                     }
                 } else {
                     for _ in 1..=lo {
-                        gen(prog, (*body).clone());
+                        gen_rx(prog, (*body).clone());
                     }
                     let remaining = hi - lo;
                     let mut patches: Vec<i64> = Vec::new();
@@ -2771,7 +2783,7 @@ pub fn rx_compile_ast(ast: RxAst, ngroups: i64, icase: bool,
                         patches.push(split_at);
                         let body_pc = pc_now(prog);
                         patch(prog, split_at, Ri_split(body_pc, 0));
-                        gen(prog, (*body).clone());
+                        gen_rx(prog, (*body).clone());
                     }
                     let after = pc_now(prog);
                     for p in patches.iter() {
@@ -2787,7 +2799,7 @@ pub fn rx_compile_ast(ast: RxAst, ngroups: i64, icase: bool,
         }
     }
     let _ = emit(&prog, Ri_save(0));
-    gen(&prog, ast);
+    gen_rx(&prog, ast);
     let _ = emit(&prog, Ri_save(1));
     let _ = emit(&prog, Ri_match);
     RxProg {
