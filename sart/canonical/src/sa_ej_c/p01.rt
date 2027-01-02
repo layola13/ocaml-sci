@@ -4460,9 +4460,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         scoped
     };
-    if ej_let0_mustwrite_enabled() {
-        Ok(ej_let0_mustwrite(&inlined))
+    let let0ed = if ej_let0_mustwrite_enabled() {
+        ej_let0_mustwrite(&inlined)
     } else {
-        Ok(inlined)
+        inlined
+    };
+    if ej_dead_dedup_enabled() {
+        Ok(ej_dead_dedup(&let0ed))
+    } else {
+        Ok(let0ed)
     }
 }
