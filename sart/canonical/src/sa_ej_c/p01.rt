@@ -4490,9 +4490,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         qaed
     };
-    if ej_semi_brace_enabled() {
-        Ok(ej_semi_brace(&letped))
+    let relabeled = if ej_case_relabel_enabled() {
+        ej_case_relabel(&letped)
     } else {
-        Ok(letped)
+        letped
+    };
+    if ej_semi_brace_enabled() {
+        Ok(ej_semi_brace(&relabeled))
+    } else {
+        Ok(relabeled)
     }
 }
