@@ -321,7 +321,7 @@ export function createThinHost(pc, app) {
       const url = ASSET[i32(id)]; if (!url) throw new Error('pc-thin: bad asset ' + id);
       const asset = new pc.Asset(url, 'container', { url: '/' + url });
       app.assets.add(asset);
-      asset.ready(a => get(h).e.addChild(a.resource.instantiateRenderEntity()));
+      asset.on('error', e => console.error('pc-thin asset error', url, e)); asset.ready(a => get(h).e.addChild(a.resource.instantiateRenderEntity()));
       app.assets.load(asset);
       return 0n;
     },
