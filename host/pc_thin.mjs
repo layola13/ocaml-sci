@@ -363,6 +363,7 @@ export function createThinHost(pc, app) {
 const MAT = {4:'opacity',5:'metalness',6:'glossiness',7:'emissiveIntensity',8:'useMetalness',9:'blendType',10:'cull',11:'depthWrite',12:'depthTest',13:'alphaTest',15:'clearCoat',16:'clearCoatGlossiness',17:'anisotropy',18:'refraction',19:'refractionIndex',51:'useLighting'};
 const MAT3 = {1:'diffuse',2:'emissive',3:'specular'};
 function setProp(pc, app, o, prop, v) {
+  if (!o) throw new Error('pc-thin: bad handle prop ' + prop);
   const m = o.mat, e = o.e;
   if (MAT[prop]) { m[MAT[prop]] = [8,11,12,51].includes(prop) ? !!v : v; m.update(); return; }
   if (prop === 14) { m.glossiness = 1 - v; m.update(); return; }
