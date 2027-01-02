@@ -921,6 +921,13 @@ pub const GLUE_TAIL: &str = r#"  const imports = {};
     httpServerResponses() {
       return httpServerResponsesList;
     },
+    sqliteOpfsPreload(path, options) {
+      return sqliteG7.opfsPreload(path, options);
+    },
+    sqliteOpfsFlush(path, options) {
+      return sqliteG7.opfsFlush(path, options);
+    },
+    sqliteInfo() { return sqliteG7.info(); },
     hostError() { return null; },
     exitCode() { return null; },
     memoryPages() {
