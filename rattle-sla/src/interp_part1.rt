@@ -40,6 +40,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::io::{Read, Write};
 use crate::syntax::*;
 use crate::sa_types::*;
 use crate::syntax::value::*;
@@ -51,7 +52,7 @@ use crate::interp_part2::*;
 use crate::interp_exec::*;
 use crate::interp_part3::*;
 use crate::interp_part4::*;
-pub use crate::duck_db_part1::{string_get, char_code, array_length, array_make, char_chr, array_sub};
+pub use crate::duck_db_part1::{string_get, char_code, array_length, array_make, char_chr, array_sub, array_for_all, string_init, array_blit, unix_openfile, unix_read, unix_close, list_filter_map, UnixOpenFlag};
 
 // ===== OCaml runtime compatibility prelude (interp) =====
 pub type OcamlRef<T> = Rc<RefCell<T>>;
@@ -90,6 +91,13 @@ pub enum OcamlExn {
     Toml_fail(String),
     Yaml_fail(String),
     Yaml_unterminated,
+    Yaml_nonfinite,
+    Deflate_error,
+    Mp_invalid,
+    Http_timeout,
+    Http_bad_upstream,
+    Tls_fail(i64),
+    Rx_compile_error,
     Pg_proto,
     Pg_server,
     My_proto,
@@ -108,7 +116,7 @@ pub enum OcamlExn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Drop)]
 pub enum UnixErrorCode {
     EPERM, ENOENT, ESRCH, EINTR, EIO, E2BIG, ENOEXEC, EBADF,
-    ECHILD, EAGAIN, ENOMEM, EACCES, EFAULT, EBUSY, EEXIST,
+    ECHILD, EAGAIN, EWOULDBLOCK, ENOMEM, EACCES, EFAULT, EBUSY, EEXIST,
     EXDEV, ENODEV, ENOTDIR, EISDIR, EINVAL, ENFILE, EMFILE,
     EFBIG, ENOSPC, ESPIPE, EROFS, EPIPE, ENAMETOOLONG, ENOSYS,
     ENOTEMPTY, ELOOP, EOPNOTSUPP, EAFNOSUPPORT, EADDRINUSE,
@@ -166,6 +174,20 @@ pub fn ocaml_exn_of_panic_text(msg: String) -> OcamlExn {
         OcamlExn::Yaml_fail(m.to_string())
     } else if msg == "Yaml_unterminated" {
         OcamlExn::Yaml_unterminated
+    } else if msg == "Yaml_nonfinite" {
+        OcamlExn::Yaml_nonfinite
+    } else if msg == "Deflate_error" {
+        OcamlExn::Deflate_error
+    } else if msg == "Mp_invalid" {
+        OcamlExn::Mp_invalid
+    } else if msg == "Http_timeout" {
+        OcamlExn::Http_timeout
+    } else if msg == "Http_bad_upstream" {
+        OcamlExn::Http_bad_upstream
+    } else if let Some(m) = msg.strip_prefix("Tls_fail: ") {
+        OcamlExn::Tls_fail(m.parse::<i64>().unwrap_or(0))
+    } else if msg == "Rx_compile_error" {
+        OcamlExn::Rx_compile_error
     } else if msg == "Pg_proto" {
         OcamlExn::Pg_proto
     } else if msg == "Pg_server" {
@@ -192,6 +214,38 @@ pub fn ocaml_exn_of_panic_text(msg: String) -> OcamlExn {
         OcamlExn::Failure(m.to_string())
     } else {
         OcamlExn::Failure(msg)
+    }
+}
+pub fn ocaml_reraise(e: OcamlExn) -> ! {
+    match e {
+        OcamlExn::Runtime_error(m) => panic!("Runtime_error: {}", m),
+        OcamlExn::Panic_exn(c, m) => panic!("Panic_exn: {}\u{1}{}", c, m),
+        OcamlExn::Exit_exn(c) => panic!("Exit_exn: {}", c),
+        OcamlExn::Thr_exit(c) => panic!("Thr_exit: {}", c),
+        OcamlExn::Toml_fail(m) => panic!("Toml_fail: {}", m),
+        OcamlExn::Yaml_fail(m) => panic!("Yaml_fail: {}", m),
+        OcamlExn::Yaml_unterminated => panic!("Yaml_unterminated"),
+        OcamlExn::Yaml_nonfinite => panic!("Yaml_nonfinite"),
+        OcamlExn::Deflate_error => panic!("Deflate_error"),
+        OcamlExn::Mp_invalid => panic!("Mp_invalid"),
+        OcamlExn::Http_timeout => panic!("Http_timeout"),
+        OcamlExn::Http_bad_upstream => panic!("Http_bad_upstream"),
+        OcamlExn::Tls_fail(c) => panic!("Tls_fail: {}", c),
+        OcamlExn::Rx_compile_error => panic!("Rx_compile_error"),
+        OcamlExn::Pg_proto => panic!("Pg_proto"),
+        OcamlExn::Pg_server => panic!("Pg_server"),
+        OcamlExn::My_proto => panic!("My_proto"),
+        OcamlExn::My_server => panic!("My_server"),
+        OcamlExn::My_unsupported => panic!("My_unsupported"),
+        OcamlExn::Trap_exn(m) => panic!("Trap_exn: {}", m),
+        OcamlExn::Failure(m) => panic!("Failure: {}", m),
+        OcamlExn::Invalid_argument(m) => panic!("Invalid_argument: {}", m),
+        OcamlExn::Not_found => panic!("Not_found"),
+        OcamlExn::End_of_file => panic!("End_of_file"),
+        OcamlExn::Division_by_zero => panic!("Division_by_zero"),
+        OcamlExn::Unix_error(code, f, a) => {
+            panic!("Unix_error: {:?} {} {}", code, f, a)
+        }
     }
 }
 pub fn raise_runtime_error(msg: String) -> ! {
@@ -281,10 +335,10 @@ pub fn unix_getpid() -> i64 {
 // seeded from the same [|42; 2048|] words, xorshift64 state.
 pub type RandState = Rc<RefCell<u64>>;
 pub fn rand_state_make(seed: Vec<i64>) -> RandState {
-    let mut s: u64 = 0x9E3779B97F4A7C15;
+    let mut s: u64 = (0x9E3779B97F4A7C15u64 as i64);
     for w in seed {
-        s ^= (w as u64).wrapping_add(0x9E3779B97F4A7C15);
-        s = s.wrapping_mul(0xBF58476D1CE4E5B9);
+        s ^= (w as u64).wrapping_add((0x9E3779B97F4A7C15u64 as i64));
+        s = s.wrapping_mul((0xBF58476D1CE4E5B9u64 as i64));
         s ^= s >> 27;
     }
     if s == 0 { s = 0x2545F4914F6CDD1D; }
@@ -440,6 +494,83 @@ pub fn string_compare(a: &String, b: &String) -> i64 {
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,
     }
+}
+// ---- b7-A prelude additions (missing names, batch7 line A) ----
+// String.lowercase_ascii: byte-wise A-Z -> a-z, other bytes unchanged
+// (lossy UTF-8 carrier, TODO-RS BEAR Q8 as elsewhere in this prelude).
+pub fn string_lowercase_ascii(s: &String) -> String {
+    let bytes: Vec<u8> = s.as_bytes().iter()
+        .map(|b| if *b >= b'A' && *b <= b'Z' { *b + 32 } else { *b })
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+// String.index_from: first index >= start holding c; Not_found if
+// absent (start == len is absent, not invalid -- split_keep_empty
+// relies on it), Invalid_argument if start < 0 or start > len.
+pub fn string_index_from(s: &String, start: i64, c: char) -> i64 {
+    let bytes = s.as_bytes();
+    if start < 0 || start as usize > bytes.len() {
+        panic!("Invalid_argument: String.index_from");
+    }
+    let mut i = start as usize;
+    while i < bytes.len() {
+        if bytes[i] == c as u8 { return i as i64; }
+        i += 1;
+    }
+    panic!("Not_found")
+}
+// OCaml lnot: bitwise complement on int (= i64 here).
+pub fn lnot(x: i64) -> i64 { !x }
+// Unix.msg_flag / Unix.shutdown_command (OCaml stdlib shapes; only
+// MSG_PEEK and the three SHUTDOWN_* are referenced in this crate).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Drop)]
+pub enum UnixMsgFlag { MSG_OOB, MSG_DONTWAIT, MSG_PEEK }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Drop)]
+pub enum UnixShutdown { SHUTDOWN_RECEIVE, SHUTDOWN_SEND, SHUTDOWN_ALL }
+// Unix.send/recv on the File-shaped Fd: read/write syscalls are the
+// same on a socket-backed File, so flag-free send/recv is a true
+// implementation.  Any msg_flag (MSG_PEEK above all) cannot be
+// honoured through File -- a consuming read would fake peek -- so
+// flags panic loudly instead of silently succeeding.
+pub fn unix_send(fd: Fd, buf: BytesT, off: i64, len: i64,
+                 flags: Vec<UnixMsgFlag>) -> i64 {
+    if !flags.is_empty() {
+        panic!("Unix_error: send: msg_flags unsupported on File-shaped Fd (TODO-RS socket surface, BEAR)");
+    }
+    let part: Vec<u8> = {
+        let bytes = buf.borrow();
+        if off < 0 || len < 0 || (off + len) as usize > bytes.len() {
+            panic!("Invalid_argument: Unix.send");
+        }
+        bytes[off as usize..(off + len) as usize].to_vec()
+    };
+    match fd.borrow_mut().write(&part) {
+        Ok(n) => n as i64,
+        Err(e) => panic!("Unix_error: send: {}", e),
+    }
+}
+pub fn unix_recv(fd: Fd, buf: BytesT, off: i64, len: i64,
+                 flags: Vec<UnixMsgFlag>) -> i64 {
+    if !flags.is_empty() {
+        panic!("Unix_error: recv: msg_flags unsupported on File-shaped Fd (TODO-RS socket surface, BEAR)");
+    }
+    if off < 0 || len < 0 || (off + len) as usize > buf.borrow().len() {
+        panic!("Invalid_argument: Unix.recv");
+    }
+    let mut tmp = vec![0u8; len as usize];
+    match fd.borrow_mut().read(&mut tmp) {
+        Ok(n) => {
+            let mut out = buf.borrow_mut();
+            for i in 0..n { out[off as usize + i] = tmp[i]; }
+            n as i64
+        }
+        Err(e) => panic!("Unix_error: recv: {}", e),
+    }
+}
+// Unix.shutdown has no File shape: loud, never a fake no-op success.
+// Every call site already wraps it in ocaml_try (ignore or VInt(6)).
+pub fn unix_shutdown(_fd: Fd, _how: UnixShutdown) {
+    panic!("Unix_error: shutdown unsupported on File-shaped Fd (TODO-RS socket surface, BEAR)");
 }
 // ---- Hashtbl (binding-stack semantics) / Buffer / Bytes / Queue ----
 pub fn hashtbl_create<K: Eq + std::hash::Hash + Drop, V: Drop>(_n: i64) -> Hashtbl<K, V> {

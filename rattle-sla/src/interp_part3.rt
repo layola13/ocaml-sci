@@ -250,7 +250,7 @@ E > {
     r.map(|v| f(v))
 }
 pub fn p3_filename_quote(s: String) -> String {
-    format!("'{}'", s.replace(''', "'\\''"))
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 pub fn p3_filename_concat(a: String, b: String) -> String {
     if a.is_empty() { b } else if a.ends_with('/') { format!("{}{}", a, b) }
@@ -511,14 +511,9 @@ pub fn p3_unix_stderr() -> Fd {
 }
 pub type P3ProcessIn = Rc<RefCell<std::fs::File>>;
 pub fn p3_unix_open_process_in(cmd: String) -> P3ProcessIn {
-    match std::process::Command::new("sh").arg("-c").arg(&cmd)
-        .stdout(std::process::Stdio::piped()).spawn() {
-        Ok(mut child) => match child.stdout.take() {
-            Some(out) => Rc::new(RefCell::new(out)),
-            None => panic!("Unix_error: open_process_in no stdout"),
-        },
-        Err(e) => panic!("Unix_error: open_process_in {}: {}", cmd, e),
-    }
+    // TODO-RS: Rattle std::process has no Command (only id/exit);
+    // Unix.open_process_in unmapped, loud panic leaf (never fake success).
+    panic!("TODO-RS: Unix.open_process_in std::process::Command not in Rattle std: {}", cmd)
 }
 pub fn p3_unix_close_process_in(_ic: P3ProcessIn) -> i64 {
     // TODO-RS: child handle not retained; status unknown.
@@ -898,7 +893,7 @@ pub fn unicode_normalize(mut form: i64, mut s: String) -> String {
                 {
                     let mut i = ocaml_ref(0);
                     {
-                        let byte = |k |{
+                        let byte = |k: i64 |{
                             p3_char_code(sbyte(&(s.clone()), k.clone()))
                         };
                         {
@@ -1041,7 +1036,8 @@ pub fn unicode_normalize(mut form: i64, mut s: String) -> String {
                                                 p3_array_iter(|cp |{
                                                     buffer_add_string(&(buf.clone()), &(utf8_encode_cp(cp.clone())))
                                                 },
-                                                &(arr.clone()))
+                                                &(arr.clone()));
+                                                buffer_contents(&(buf.clone()))
                                             } else {
                                                 {
                                                     {
@@ -1146,14 +1142,14 @@ pub fn fs_err_code(mut e: OcamlExn) -> i64 {
 // ---- OCaml line 7897 ----
 pub fn fs_roots(__unit: ()) -> Option<Vec<String>> {
     match sys_getenv_opt(&("SA_FS_ROOT".to_string())) {
-    None | Some(__s if __s == "") => { None },
+    None => { None },
+    Some(__s) if __s == "" => { None },
     Some(s) => {
         Some(list_filter(|r |{
             ((r.clone()) !=("".to_string()))
         },
         &(string_split_on_char(':', &(s.clone())))))
     },
-    _ => panic!("Failure: match"),
 }
 }
 // ---- OCaml line 7903 ----
@@ -1261,7 +1257,7 @@ pub fn fs_blksize_blocks(mut path: String) -> (i64, i64) {
                 {
                     let mut line = input_line(ic.clone());
                     {
-                        let mut _ = p3_unix_close_process_in(ic.clone());
+                        let _ = p3_unix_close_process_in(ic.clone());
                         match (string_split_on_char(' ', &(p3_string_trim(&(line.clone()))))).as_slice() {
     [a, b] => {
         {
@@ -1382,32 +1378,32 @@ if deref_clone(&(failed.clone())) {
 }
 // ---- OCaml line 8022 ----
 pub fn sha256_k() -> Vec<i32> {
-    vec ![0x428a2f98i32, 0x71374491i32, 0xb5c0fbcfi32, 0xe9b5dba5i32, 0x3956c25bi32, 0x59f111f1i32, 0x923f82a4i32,
-    0xab1c5ed5i32, 0xd807aa98i32, 0x12835b01i32, 0x243185bei32, 0x550c7dc3i32, 0x72be5d74i32, 0x80deb1fei32, 0x9bdc06a7i32,
-    0xc19bf174i32, 0xe49b69c1i32, 0xefbe4786i32, 0x0fc19dc6i32, 0x240ca1cci32, 0x2de92c6fi32, 0x4a7484aai32, 0x5cb0a9dci32,
-    0x76f988dai32, 0x983e5152i32, 0xa831c66di32, 0xb00327c8i32, 0xbf597fc7i32, 0xc6e00bf3i32, 0xd5a79147i32, 0x06ca6351i32,
-    0x14292967i32, 0x27b70a85i32, 0x2e1b2138i32, 0x4d2c6dfci32, 0x53380d13i32, 0x650a7354i32, 0x766a0abbi32, 0x81c2c92ei32,
-    0x92722c85i32, 0xa2bfe8a1i32, 0xa81a664bi32, 0xc24b8b70i32, 0xc76c51a3i32, 0xd192e819i32, 0xd6990624i32, 0xf40e3585i32,
+    vec ![0x428a2f98i32, 0x71374491i32, (0xb5c0fbcfu32 as i32), (0xe9b5dba5u32 as i32), 0x3956c25bi32, 0x59f111f1i32, (0x923f82a4u32 as i32),
+    (0xab1c5ed5u32 as i32), (0xd807aa98u32 as i32), 0x12835b01i32, 0x243185bei32, 0x550c7dc3i32, 0x72be5d74i32, (0x80deb1feu32 as i32), (0x9bdc06a7u32 as i32),
+    (0xc19bf174u32 as i32), (0xe49b69c1u32 as i32), (0xefbe4786u32 as i32), 0x0fc19dc6i32, 0x240ca1cci32, 0x2de92c6fi32, 0x4a7484aai32, 0x5cb0a9dci32,
+    0x76f988dai32, (0x983e5152u32 as i32), (0xa831c66du32 as i32), (0xb00327c8u32 as i32), (0xbf597fc7u32 as i32), (0xc6e00bf3u32 as i32), (0xd5a79147u32 as i32), 0x06ca6351i32,
+    0x14292967i32, 0x27b70a85i32, 0x2e1b2138i32, 0x4d2c6dfci32, 0x53380d13i32, 0x650a7354i32, 0x766a0abbi32, (0x81c2c92eu32 as i32),
+    (0x92722c85u32 as i32), (0xa2bfe8a1u32 as i32), (0xa81a664bu32 as i32), (0xc24b8b70u32 as i32), (0xc76c51a3u32 as i32), (0xd192e819u32 as i32), (0xd6990624u32 as i32), (0xf40e3585u32 as i32),
     0x106aa070i32, 0x19a4c116i32, 0x1e376c08i32, 0x2748774ci32, 0x34b0bcb5i32, 0x391c0cb3i32, 0x4ed8aa4ai32, 0x5b9cca4fi32,
-    0x682e6ff3i32, 0x748f82eei32, 0x78a5636fi32, 0x84c87814i32, 0x8cc70208i32, 0x90befffai32, 0xa4506cebi32, 0xbef9a3f7i32,
-    0xc67178f2i32]
+    0x682e6ff3i32, 0x748f82eei32, 0x78a5636fi32, (0x84c87814u32 as i32), (0x8cc70208u32 as i32), (0x90befffau32 as i32), (0xa4506cebu32 as i32), (0xbef9a3f7u32 as i32),
+    (0xc67178f2u32 as i32)]
 }
 // ---- OCaml line 8040 ----
 pub fn sha256_h0() -> Vec<i32> {
-    vec ![0x6a09e667i32, 0xbb67ae85i32, 0x3c6ef372i32, 0xa54ff53ai32, 0x510e527fi32, 0x9b05688ci32, 0x1f83d9abi32,
+    vec ![0x6a09e667i32, (0xbb67ae85u32 as i32), 0x3c6ef372i32, (0xa54ff53au32 as i32), 0x510e527fi32, (0x9b05688cu32 as i32), 0x1f83d9abi32,
     0x5be0cd19i32]
 }
 // ---- OCaml line 8044 ----
 pub fn md5_k() -> Vec<i32> {
-    vec ![0xd76aa478i32, 0xe8c7b756i32, 0x242070dbi32, 0xc1bdceeei32, 0xf57c0fafi32, 0x4787c62ai32, 0xa8304613i32,
-    0xfd469501i32, 0x698098d8i32, 0x8b44f7afi32, 0xffff5bb1i32, 0x895cd7bei32, 0x6b901122i32, 0xfd987193i32, 0xa679438ei32,
-    0x49b40821i32, 0xf61e2562i32, 0xc040b340i32, 0x265e5a51i32, 0xe9b6c7aai32, 0xd62f105di32, 0x02441453i32, 0xd8a1e681i32,
-    0xe7d3fbc8i32, 0x21e1cde6i32, 0xc33707d6i32, 0xf4d50d87i32, 0x455a14edi32, 0xa9e3e905i32, 0xfcefa3f8i32, 0x676f02d9i32,
-    0x8d2a4c8ai32, 0xfffa3942i32, 0x8771f681i32, 0x6d9d6122i32, 0xfde5380ci32, 0xa4beea44i32, 0x4bdecfa9i32, 0xf6bb4b60i32,
-    0xbebfbc70i32, 0x289b7ec6i32, 0xeaa127fai32, 0xd4ef3085i32, 0x04881d05i32, 0xd9d4d039i32, 0xe6db99e5i32, 0x1fa27cf8i32,
-    0xc4ac5665i32, 0xf4292244i32, 0x432aff97i32, 0xab9423a7i32, 0xfc93a039i32, 0x655b59c3i32, 0x8f0ccc92i32, 0xffeff47di32,
-    0x85845dd1i32, 0x6fa87e4fi32, 0xfe2ce6e0i32, 0xa3014314i32, 0x4e0811a1i32, 0xf7537e82i32, 0xbd3af235i32, 0x2ad7d2bbi32,
-    0xeb86d391i32]
+    vec ![(0xd76aa478u32 as i32), (0xe8c7b756u32 as i32), 0x242070dbi32, (0xc1bdceeeu32 as i32), (0xf57c0fafu32 as i32), 0x4787c62ai32, (0xa8304613u32 as i32),
+    (0xfd469501u32 as i32), 0x698098d8i32, (0x8b44f7afu32 as i32), (0xffff5bb1u32 as i32), (0x895cd7beu32 as i32), 0x6b901122i32, (0xfd987193u32 as i32), (0xa679438eu32 as i32),
+    0x49b40821i32, (0xf61e2562u32 as i32), (0xc040b340u32 as i32), 0x265e5a51i32, (0xe9b6c7aau32 as i32), (0xd62f105du32 as i32), 0x02441453i32, (0xd8a1e681u32 as i32),
+    (0xe7d3fbc8u32 as i32), 0x21e1cde6i32, (0xc33707d6u32 as i32), (0xf4d50d87u32 as i32), 0x455a14edi32, (0xa9e3e905u32 as i32), (0xfcefa3f8u32 as i32), 0x676f02d9i32,
+    (0x8d2a4c8au32 as i32), (0xfffa3942u32 as i32), (0x8771f681u32 as i32), 0x6d9d6122i32, (0xfde5380cu32 as i32), (0xa4beea44u32 as i32), 0x4bdecfa9i32, (0xf6bb4b60u32 as i32),
+    (0xbebfbc70u32 as i32), 0x289b7ec6i32, (0xeaa127fau32 as i32), (0xd4ef3085u32 as i32), 0x04881d05i32, (0xd9d4d039u32 as i32), (0xe6db99e5u32 as i32), 0x1fa27cf8i32,
+    (0xc4ac5665u32 as i32), (0xf4292244u32 as i32), 0x432aff97i32, (0xab9423a7u32 as i32), (0xfc93a039u32 as i32), 0x655b59c3i32, (0x8f0ccc92u32 as i32), (0xffeff47du32 as i32),
+    (0x85845dd1u32 as i32), 0x6fa87e4fi32, (0xfe2ce6e0u32 as i32), (0xa3014314u32 as i32), 0x4e0811a1i32, (0xf7537e82u32 as i32), (0xbd3af235u32 as i32), 0x2ad7d2bbi32,
+    (0xeb86d391u32 as i32)]
 }
 // ---- OCaml line 8063 ----
 pub fn i32_of_u32(mut v: i64) -> i32 {
@@ -1673,8 +1669,8 @@ pub fn md5_digest(mut data: String) -> String {
                             21];
                             {
                                 let mut a0 = ocaml_ref(0x67452301i32);
-                                let mut b0 = ocaml_ref(0xefcdab89i32);
-                                let mut c0 = ocaml_ref(0x98badcfei32);
+                                let mut b0 = ocaml_ref((0xefcdab89u32 as i32));
+                                let mut c0 = ocaml_ref((0x98badcfeu32 as i32));
                                 let mut d0 = ocaml_ref(0x10325476i32);
                                 {
                                     let le32 = |b, i |{
@@ -1835,10 +1831,10 @@ pub fn sha1_digest(mut data: String) -> String {
                         };
                         {
                             let mut h0 = ocaml_ref(0x67452301i32);
-                            let mut h1 = ocaml_ref(0xEFCDAB89i32);
-                            let mut h2 = ocaml_ref(0x98BADCFEi32);
+                            let mut h1 = ocaml_ref((0xEFCDAB89u32 as i32));
+                            let mut h2 = ocaml_ref((0x98BADCFEu32 as i32));
                             let mut h3 = ocaml_ref(0x10325476i32);
-                            let mut h4 = ocaml_ref(0xC3D2E1F0i32);
+                            let mut h4 = ocaml_ref((0xC3D2E1F0u32 as i32));
                             {
                                 let be32 = |b, i |{
                                     ((((((((((((p3_char_code(bytes_get(&(b.clone()), i.clone()))) <<((24) as u32))) |(((p3_char_code(bytes_get(&(b.clone()),
@@ -1898,10 +1894,10 @@ pub fn sha1_digest(mut data: String) -> String {
                                                                             } else {
                                                                                 if ((t.clone()) <(60)) {
                                                                                     (((((((deref_clone(&(b.clone()))) &(deref_clone(&(c.clone()))))) |(((deref_clone(&(b.clone()))) &(deref_clone(&(d.clone()))))))) |(((deref_clone(&(c.clone()))) &(deref_clone(&(d.clone())))))),
-                                                                                    0x8F1BBCDCi32)
+                                                                                    (0x8F1BBCDCu32 as i32))
                                                                                 } else {
                                                                                     (((((deref_clone(&(b.clone()))) ^(deref_clone(&(c.clone()))))) ^(deref_clone(&(d.clone())))),
-                                                                                    0xCA62C1D6i32)
+                                                                                    (0xCA62C1D6u32 as i32))
                                                                                 }
                                                                             }
                                                                         };
@@ -1996,30 +1992,30 @@ pub fn sha1_digest(mut data: String) -> String {
 }
 // ---- OCaml line 8234 ----
 pub fn sha512_k() -> Vec<i64> {
-    vec ![0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc, 0x3956c25bf348b538, 0x59f111f1b605d019,
-    0x923f82a4af194f9b, 0xab1c5ed5da6d8118, 0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
-    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694, 0xe49b69c19ef14ad2, 0xefbe4786384f25e3,
+    vec ![0x428a2f98d728ae22, 0x7137449123ef65cd, (0xb5c0fbcfec4d3b2fu64 as i64), (0xe9b5dba58189dbbcu64 as i64), 0x3956c25bf348b538, 0x59f111f1b605d019,
+    (0x923f82a4af194f9bu64 as i64), (0xab1c5ed5da6d8118u64 as i64), (0xd807aa98a3030242u64 as i64), 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+    0x72be5d74f27b896f, (0x80deb1fe3b1696b1u64 as i64), (0x9bdc06a725c71235u64 as i64), (0xc19bf174cf692694u64 as i64), (0xe49b69c19ef14ad2u64 as i64), (0xefbe4786384f25e3u64 as i64),
     0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65, 0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
-    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4, 0xc6e00bf33da88fc2, 0xd5a79147930aa725,
+    (0x983e5152ee66dfabu64 as i64), (0xa831c66d2db43210u64 as i64), (0xb00327c898fb213fu64 as i64), (0xbf597fc7beef0ee4u64 as i64), (0xc6e00bf33da88fc2u64 as i64), (0xd5a79147930aa725u64 as i64),
     0x06ca6351e003826f, 0x142929670a0e6e70, 0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
-    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b, 0xa2bfe8a14cf10364, 0xa81a664bbc423001,
-    0xc24b8b70d0f89791, 0xc76c51a30654be30, 0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
+    0x650a73548baf63de, 0x766a0abb3c77b2a8, (0x81c2c92e47edaee6u64 as i64), (0x92722c851482353bu64 as i64), (0xa2bfe8a14cf10364u64 as i64), (0xa81a664bbc423001u64 as i64),
+    (0xc24b8b70d0f89791u64 as i64), (0xc76c51a30654be30u64 as i64), (0xd192e819d6ef5218u64 as i64), (0xd69906245565a910u64 as i64), (0xf40e35855771202au64 as i64), 0x106aa07032bbd1b8,
     0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8, 0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb,
-    0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3, 0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
-    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b, 0xca273eceea26619c, 0xd186b8c721c0c207,
-    0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178, 0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
+    0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3, 0x748f82ee5defb2fc, 0x78a5636f43172f60, (0x84c87814a1f0ab72u64 as i64), (0x8cc702081a6439ecu64 as i64),
+    (0x90befffa23631e28u64 as i64), (0xa4506cebde82bde9u64 as i64), (0xbef9a3f7b2c67915u64 as i64), (0xc67178f2e372532bu64 as i64), (0xca273eceea26619cu64 as i64), (0xd186b8c721c0c207u64 as i64),
+    (0xeada7dd6cde0eb1eu64 as i64), (0xf57d4f7fee6ed178u64 as i64), 0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
     0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c, 0x4cc5d4becb3e42b6, 0x597f299cfc657e2a,
     0x5fcb6fab3ad6faec, 0x6c44198c4a475817]
 }
 // ---- OCaml line 8256 ----
 pub fn sha512_h0() -> Vec<i64> {
-    vec ![0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1, 0x510e527fade682d1, 0x9b05688c2b3e6c1f,
+    vec ![0x6a09e667f3bcc908, (0xbb67ae8584caa73bu64 as i64), 0x3c6ef372fe94f82b, (0xa54ff53a5f1d36f1u64 as i64), 0x510e527fade682d1, (0x9b05688c2b3e6c1fu64 as i64),
     0x1f83d9abfb41bd6b, 0x5be0cd19137e2179]
 }
 // ---- OCaml line 8260 ----
 pub fn sha384_h0() -> Vec<i64> {
-    vec ![0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939, 0x67332667ffc00b31, 0x8eb44a8768581511,
-    0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4]
+    vec ![(0xcbbb9d5dc1059ed8u64 as i64), 0x629a292a367cd507, (0x9159015a3070dd17u64 as i64), 0x152fecd8f70e5939, 0x67332667ffc00b31, (0x8eb44a8768581511u64 as i64),
+    (0xdb0c2e0d64f98fa7u64 as i64), 0x47b5481dbefa4fa4]
 }
 // ---- OCaml line 8264 ----
 pub fn rotr64(mut x: i64, mut n: i64) -> i64 {
@@ -2557,7 +2553,7 @@ pub fn ghash_mul(mut x: String, mut h: String) -> String {
                     let mut zlo = ocaml_ref(0);
                     {
                         {
-                            let mut _ = 1;
+                            let _ = 1;
                             let __hi = 128;
                             while _ <= __hi {
                                 {
@@ -2594,7 +2590,7 @@ pub fn ghash_mul(mut x: String, mut h: String) -> String {
                                             };
                                             if ((lsb.clone()) !=(0)) {
                                                 {
-                                                    let __v =((deref_clone(&(vhi.clone()))) ^(0xe100000000000000));
+                                                    let __v =((deref_clone(&(vhi.clone()))) ^((0xe100000000000000u64 as i64)));
                                                     *(vhi).borrow_mut() = __v;
                                                 };
                                             }
@@ -3184,7 +3180,7 @@ pub fn pbkdf2_hmac_sha256(mut pw : String, mut salt : String, mut iterations : i
                                 let mut t = bytes_of_string(&(deref_clone(&(u.clone()))));
                                 {
                                     {
-                                        let mut _ = 2;
+                                        let _ = 2;
                                         let __hi = iterations.clone();
                                         while _ <= __hi {
                                             {
@@ -4723,7 +4719,7 @@ Some(TlsCert {
     tc_der : der.clone(), tc_tbs :(tbs.clone()).de_full.clone(), tc_subject :(subject.clone()).de_full.clone(),
     tc_issuer :(issuer.clone()).de_full.clone(), tc_spki :(spki.clone()).de_full.clone(), tc_sig_alg :(alg_oid.clone()).de_content.clone(),
     tc_sig_params : match (alg_rest.clone()).as_slice() {
-    [p, _ @ ..] => { { let p = p.clone(); (p.clone()).de_full.clone() } },
+    [p, ..] => { { let p = p.clone(); (p.clone()).de_full.clone() } },
     [] => { "".to_string() },
     _ => panic!("Failure: match"),
 },
@@ -5070,7 +5066,7 @@ pub fn tls_verify_sig(mut spki : String, mut alg_oid : String, mut alg_params : 
             let oid = oid.clone();
             let params = params.to_vec();
             Some(((oid.clone()).de_content.clone(), match (params.clone()).as_slice() {
-    [p, _ @ ..] => { { let p = p.clone(); (p.clone()).de_full.clone() } },
+    [p, ..] => { { let p = p.clone(); (p.clone()).de_full.clone() } },
     [] => { "".to_string() },
     _ => panic!("Failure: match"),
 },
@@ -5191,8 +5187,8 @@ pub fn tls_hostname_match(mut pattern: String, mut host: String) -> bool {
     {
         let mut lower = string_lowercase_ascii;
         {
-            let mut pattern = lower(pattern.clone());
-            let mut host = lower(host.clone());
+            let mut pattern = lower(&(pattern.clone()));
+            let mut host = lower(&(host.clone()));
             if ((((string_length(&(pattern.clone()))) >=(2))) &&(((string_sub(&(pattern.clone()), 0, 2)) ==("*.".to_string())))) {
                 {
                     let mut suffix = string_sub(&(pattern.clone()), 1,((string_length(&(pattern.clone()))) -(1)));
@@ -5291,7 +5287,7 @@ pub fn tls_verify_chain(mut anchors : Vec <TlsCert >, mut verify_ss : bool, mut 
             };
             match (certs.clone()).as_slice() {
     [] => { false },
-    [leaf, _ @ ..] => {
+    [leaf, ..] => {
         {
             let leaf = leaf.clone();
             if (!(valid(leaf.clone()))) {
@@ -7709,10 +7705,10 @@ match ocaml_try(|| {
                                 {
                                     let mut status_line = match (lines.clone()).as_slice() {
     [] => { "".to_string() },
-    [h, _ @ ..] => { { let h = h.clone(); h.clone() } },
+    [h, ..] => { { let h = h.clone(); h.clone() } },
     _ => panic!("Failure: match"),
 }; { let mut code = match (string_split_on_char(' ', &(status_line.clone()))).as_slice() {
-    [_, c, _ @ ..] => {
+    [_, c, ..] => {
         match ocaml_try(|| {
             int_of_string(c.clone())
         }) {
@@ -7887,7 +7883,7 @@ pub fn fs_mkdir_p(mut path: String, mut mode: i64) -> bool {
                             p3_unix_mkdir(deref_clone(&(cur.clone())), mode.clone())
                         }) {
                             Ok(__v) => __v, Err(__e) => match __e {
-    OcamlExn::Unix_error(OcamlExn::EEXIST, _, _) => { () },
+    OcamlExn::Unix_error(UnixErrorCode::EEXIST, _, _) => { () },
     _ => panic!("Failure: match"),
 } } }; } }, &(parts.clone())) } }
 }

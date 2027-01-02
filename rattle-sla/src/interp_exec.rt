@@ -20789,7 +20789,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
     },
     "sa_std_net_tcp_stream_take_error" => {
         let mut sh = ((to_int64((need(0)))));
-        let mut _ = sh.clone();
+        let _ = sh.clone();
         mem_store(it.clone(), (need(1)), PrimType::U64, (VInt(0)));
         VInt(0)
     },
@@ -31163,7 +31163,7 @@ pub fn call_builtin(it: Interp, name: String, args: Vec<Tvalue>) -> Tvalue {
                 match srv.borrow().hs_fd.clone() {
                     Some(fd) => {
                         /* TODO-RS: exception mechanism BEAR Q1 */ match ocaml_try(|| {
-                            unix_shutdown(fd, unix_SHUTDOWN_ALL())
+                            unix_shutdown(fd, UnixShutdown::SHUTDOWN_ALL)
                         }) {
                             Ok(__v) => __v,
                             Err(__exc) => match __exc {

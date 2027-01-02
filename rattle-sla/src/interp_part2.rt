@@ -695,7 +695,7 @@ pub fn y_parse_quoted_gathered(p: YParser, first_text: String, line_no: i64, col
                                     *((p.clone()).yp_pos.clone()).borrow_mut() += 1;
                                     loop_(())
                                 }
-                            }
+                            }, __other => ocaml_reraise(__other)
                         }
                     }
                 }
@@ -868,7 +868,7 @@ pub fn y_parse_block_scalar(p: YParser, header: String, line_no: i64, col: i64, 
                                         y_fail_at(line_no.clone(), (col.clone() + deref_clone(&(i.clone()))), "invalid block scalar header".to_string());
                                     };
                                     {
-                                        let count_spaces = |s| {
+                                        let count_spaces = |s: String| {
                                             {
                                                 let mut k = ocaml_ref(0);
                                                 {
@@ -1336,7 +1336,7 @@ pub fn y_flow_parse_atom(p: YParser, cur: YCursor) -> (Tval, Option<String>) {
                         Ok(__v) => __v, Err(__e) => match __e {
                             OcamlExn::Yaml_unterminated => {
                                 y_fail_at((cur.clone()).borrow().yc_line.clone(), (cur.clone()).borrow().yc_col.clone(), "unterminated quoted scalar".to_string())
-                            }
+                            }, __other => ocaml_reraise(__other)
                         }
                     };
                     (y_string(text.clone()), Some(text.clone()))
@@ -1779,7 +1779,7 @@ pub fn yaml_parse_document(src: String, index: Option<i64>) -> Result<Tval, Stri
         Ok(__v) => __v, Err(__e) => match __e {
             OcamlExn::Yaml_fail(msg) => {
                 Err(msg.clone())
-            }
+            }, __other => ocaml_reraise(__other)
         }
     }
 }
@@ -1793,7 +1793,7 @@ pub fn yaml_count_documents(src: String) -> Result<i64, String> {
         Ok(__v) => __v, Err(__e) => match __e {
             OcamlExn::Yaml_fail(msg) => {
                 Err(msg.clone())
-            }
+            }, __other => ocaml_reraise(__other)
         }
     }
 }
@@ -2545,7 +2545,7 @@ pub fn yaml_to_json_doc(doc: TomlDoc) -> Result<String, ()> {
             Ok(__v) => __v, Err(__e) => match __e {
                 OcamlExn::Yaml_nonfinite => {
                     Err(())
-                }
+                }, __other => ocaml_reraise(__other)
             }
         }
     }
@@ -2759,13 +2759,16 @@ pub fn rsa_parse_public(der: String) -> Option<(String, String)> {
         None => {
             None
         }, Some(outer) => {
-            match der_children(outer.clone()) {
+            match der_children(outer.clone()).as_deref() {
                 Some([first, rest @ ..]) => {
+                    let first = first.clone();
+                    let rest = rest.to_vec();
                     if ((first.clone()).de_tag.clone() == 0x30) {
-                        match rest.clone() {
-                            [bits, _ @ ..] => {
-                                match der_children(first.clone()) {
-                                    Some([oid, _ @ ..]) if (((der_oid_is(oid.clone(), oid_rsa_encryption()) && ((bits.clone()).de_tag.clone() == 0x03)) && (string_length(&((bits.clone()).de_content.clone())) > 0)) && (string_get(&((bits.clone()).de_content.clone()), 0) == '\0')) => {
+                        match rest.as_slice() {
+                            [bits, ..] => {
+                                let bits = bits.clone();
+                                match der_children(first.clone()).as_deref() {
+                                    Some([oid, ..]) if (((der_oid_is(oid.clone(), oid_rsa_encryption()) && ((bits.clone()).de_tag.clone() == 0x03)) && (string_length(&((bits.clone()).de_content.clone())) > 0)) && (string_get(&((bits.clone()).de_content.clone()), 0) == '\0')) => {
                                         rsa_parse_public(string_sub(&((bits.clone()).de_content.clone()), 1, (string_length(&((bits.clone()).de_content.clone())) - 1)))
                                     }, _ => {
                                         None
@@ -2777,8 +2780,9 @@ pub fn rsa_parse_public(der: String) -> Option<(String, String)> {
                         }
                     }
                     else {
-                        match rest.clone() {
-                            [e_e, _ @ ..] => {
+                        match rest.as_slice() {
+                            [e_e, ..] => {
+                                let e_e = e_e.clone();
                                 match (der_int_magnitude(first.clone()), der_int_magnitude(e_e.clone())) {
                                     (Some(n), Some(e)) => {
                                         Some((n.clone(), e.clone()))
@@ -2807,13 +2811,16 @@ pub fn rsa_parse_private(der: String) -> Option<(String, String)> {
         None => {
             None
         }, Some(outer) => {
-            match der_children(outer.clone()) {
+            match der_children(outer.clone()).as_deref() {
                 Some([_version, second, rest @ ..]) => {
+                    let second = second.clone();
+                    let rest = rest.to_vec();
                     if ((second.clone()).de_tag.clone() == 0x30) {
-                        match rest.clone() {
-                            [oct, _ @ ..] => {
-                                match der_children(second.clone()) {
-                                    Some([oid, _ @ ..]) if (der_oid_is(oid.clone(), oid_rsa_encryption()) && ((oct.clone()).de_tag.clone() == 0x04)) => {
+                        match rest.as_slice() {
+                            [oct, ..] => {
+                                let oct = oct.clone();
+                                match der_children(second.clone()).as_deref() {
+                                    Some([oid, ..]) if (der_oid_is(oid.clone(), oid_rsa_encryption()) && ((oct.clone()).de_tag.clone() == 0x04)) => {
                                         rsa_parse_private((oct.clone()).de_content.clone())
                                     }, _ => {
                                         None
@@ -2825,8 +2832,9 @@ pub fn rsa_parse_private(der: String) -> Option<(String, String)> {
                         }
                     }
                     else {
-                        match rest.clone() {
-                            [_e, d_e, _ @ ..] => {
+                        match rest.as_slice() {
+                            [_e, d_e, ..] => {
+                                let d_e = d_e.clone();
                                 match (der_int_magnitude(second.clone()), der_int_magnitude(d_e.clone())) {
                                     (Some(n), Some(d)) => {
                                         Some((n.clone(), d.clone()))
@@ -2921,7 +2929,11 @@ pub fn bn_cmp(a: Vec<i64>, b: Vec<i64>) -> i64 {
         {
             let mut lb = array_length(&(b.clone()));
             {
-                /* TODO-RS: recursive local closure (BEAR Q7) */  let go = |i| {
+                /* TODO-RS: recursive local closure (BEAR Q7) */
+                let go__slot: Rc<RefCell<Option<Rc<dyn Fn(i64) -> i64 + Drop>>>> = Rc::new(RefCell::new(None));
+                let go__self = go__slot.clone();
+                let go: Rc<dyn Fn(i64) -> i64 + Drop> = Rc::new(move |i| {
+                    let go = go__self.borrow().clone().unwrap();
                     if (i.clone() < 0) {
                         0
                     }
@@ -2949,7 +2961,8 @@ pub fn bn_cmp(a: Vec<i64>, b: Vec<i64>) -> i64 {
                             }
                         }
                     }
-                };
+                });
+                *go__slot.borrow_mut() = Some(go.clone());
                 go((ocaml_max(la.clone(), lb.clone()) - 1))
             }
         }
@@ -3113,7 +3126,7 @@ pub fn bn_resize(a: Vec<i64>, l: i64) -> Vec<i64> {
     {
         let mut out = array_make(l.clone(), 0);
         {
-            array_blit(a.clone(), 0, out.clone(), 0, ocaml_min(array_length(&(a.clone())), l.clone()));
+            array_blit(&(a.clone()), 0, &mut out, 0, ocaml_min(array_length(&(a.clone())), l.clone()));
             out.clone()
         }
     }
@@ -3576,7 +3589,7 @@ pub fn rsa_generate_keypair(bits: i64) -> (String, String) {
                                                                                         {
                                                                                             let mut qinv = bn_modexp(bn_resize(q.clone(), array_length(&(p.clone()))), bn_to_bytes_trim(bn_sub(p.clone(), bn_of_int(2, array_length(&(p.clone()))))), p.clone());
                                                                                             {
-                                                                                                let int_tlv = |v| {
+                                                                                                let int_tlv = |v: Vec<i64>| {
                                                                                                     der_tlv(0x02, der_int_content(bn_to_bytes_trim(v.clone())))
                                                                                                 };
                                                                                                 {
@@ -3663,20 +3676,21 @@ pub fn x509_cert_parts(cert: String) -> Option<(DerElem, DerElem, DerElem)> {
         None => {
             None
         }, Some(outer) => {
-            match der_children(outer.clone()) {
-                Some([tbs, _ @ ..]) => {
+            match der_children(outer.clone()).as_deref() {
+                Some([tbs, ..]) => {
+                    let tbs = tbs.clone();
                     match der_children(tbs.clone()) {
                         Some(kids) => {
                             {
-                                let mut kids = match kids.clone() {
+                                let mut kids = match kids.as_slice() {
                                     [v, rest @ ..] if ((v.clone()).de_tag.clone() == 0xA0) => {
-                                        rest.clone()
+                                        rest.to_vec()
                                     }, _ => {
                                         kids.clone()
                                     }
                                 };
-                                match kids.clone() {
-                                    [_serial, _sigalg, _issuer, validity, subject, spki, _ @ ..] => {
+                                match kids.as_slice() {
+                                    [_serial, _sigalg, _issuer, validity, subject, spki, ..] => {
                                         Some((subject.clone(), spki.clone(), validity.clone()))
                                     }, _ => {
                                         None
@@ -3700,29 +3714,29 @@ pub fn write_bytes(it: Interp, out: Tvalue, data: String) {
             panic!("Runtime_error: {}", "write to non-pointer".to_string())
         }, Some((b, o)) => {
             string_iteri(|i, c| {
-                mem_store(it.clone(), VPtr((b.clone(), (o.clone() + (i.clone())))), U8, VInt((char_code(c.clone()))))
+                mem_store(it.clone(), Tvalue::VPtr((b.clone(), (o.clone() + (i.clone())))), PrimType::U8, Tvalue::VInt((char_code(c.clone()))))
             }, &(data.clone()))
         }
     };
 }
 pub fn x509_write_out(it: Interp, out: Tvalue, cap: Tvalue, out_len: Tvalue, data: String) -> Tvalue {
     if (to_int64(out_len.clone()) == 0) {
-        VInt(1)
+        Tvalue::VInt(1)
     }
     else {
         {
-            mem_store(it.clone(), out_len.clone(), U64, VInt((string_length(&(data.clone())))));
+            mem_store(it.clone(), out_len.clone(), PrimType::U64, Tvalue::VInt((string_length(&(data.clone())))));
             if (string_length(&(data.clone())) > (to_int64(cap.clone()))) {
-                VInt(9)
+                Tvalue::VInt(9)
             }
             else {
                 if (to_int64(out.clone()) == 0) {
-                    VInt(1)
+                    Tvalue::VInt(1)
                 }
                 else {
                     {
                         write_bytes(it.clone(), out.clone(), data.clone());
-                        VInt(0)
+                        Tvalue::VInt(0)
                     }
                 }
             }
@@ -3753,8 +3767,10 @@ pub fn x509_subject_cn(subject: DerElem) -> Option<Result<String, ()>> {
                                                 None => {
                                                     *(bad.clone()).borrow_mut() = true
                                                 }, Some(atv) => {
-                                                    match der_children(atv.clone()) {
-                                                        Some([oid, v, _ @ ..]) => {
+                                                    match der_children(atv.clone()).as_deref() {
+                                                        Some([oid, v, ..]) => {
+                                                            let oid = oid.clone();
+                                                            let v = v.clone();
                                                             if der_oid_is(oid.clone(), oid_cn()) {
                                                                 if (((((v.clone()).de_tag.clone() == 0x0C) || ((v.clone()).de_tag.clone() == 0x13)) || ((v.clone()).de_tag.clone() == 0x16)) || ((v.clone()).de_tag.clone() == 0x14)) {
                                                                     *(result.clone()).borrow_mut() = Some(Ok((v.clone()).de_content.clone()))
@@ -3959,7 +3975,7 @@ pub fn ecdsa_der_to_raw(der: String) -> Option<String> {
         None => {
             None
         }, Some(outer) => {
-            match der_children(outer.clone()) {
+            match der_children(outer.clone()).as_deref() {
                 Some([r, s]) => {
                     match (ecdsa_der_int(r.clone()), ecdsa_der_int(s.clone())) {
                         (Some(rb), Some(sb)) => {
@@ -3981,7 +3997,7 @@ pub fn ecdsa_raw_to_der(raw: String) -> Option<String> {
     }
     else {
         {
-            let comp = |off| {
+            let comp = |off: i64| {
                 {
                     let mut b = string_sub(&(raw.clone()), off.clone(), 32);
                     {
@@ -4807,7 +4823,11 @@ pub fn find_sub(hay: String, needle: String, start: i64) -> i64 {
         let mut hl = string_length(&(hay.clone()));
         let mut nl = string_length(&(needle.clone()));
         {
-            /* TODO-RS: recursive local closure (BEAR Q7) */  let go = |i| {
+            /* TODO-RS: recursive local closure (BEAR Q7) */
+            let go__slot: Rc<RefCell<Option<Rc<dyn Fn(i64) -> i64 + Drop>>>> = Rc::new(RefCell::new(None));
+            let go__self = go__slot.clone();
+            let go: Rc<dyn Fn(i64) -> i64 + Drop> = Rc::new(move |i| {
+                let go = go__self.borrow().clone().unwrap();
                 if ((i.clone() + nl.clone()) > hl.clone()) {
                     -(1)
                 }
@@ -4819,7 +4839,8 @@ pub fn find_sub(hay: String, needle: String, start: i64) -> i64 {
                         go((i.clone() + 1))
                     }
                 }
-            };
+            });
+            *go__slot.borrow_mut() = Some(go.clone());
             if (nl.clone() == 0) {
                 start.clone()
             }
@@ -4831,7 +4852,7 @@ pub fn find_sub(hay: String, needle: String, start: i64) -> i64 {
 }
 pub fn trim_ws_t(s: String) -> String {
     {
-        let is_ws = |c| {
+        let is_ws = |c: char| {
             ((c.clone() == ' ') || (c.clone() == '\t'))
         };
         {
@@ -4856,11 +4877,17 @@ pub fn mp_header_value(headers: String, name: String) -> Option<String> {
     {
         let mut lines = string_split_on_char('\n', &(headers.clone()));
         {
-            let mut go = |__arg| match __arg {
+            let go__slot: Rc<RefCell<Option<Rc<dyn Fn(Vec<String>) -> Option<String> + Drop>>>> = Rc::new(RefCell::new(None));
+            let go__self = go__slot.clone();
+            let go: Rc<dyn Fn(Vec<String>) -> Option<String> + Drop> = Rc::new(move |__arg| {
+                let go = go__self.borrow().clone().unwrap();
+                match __arg.as_slice() {
                 [] => {
                     None
                 }, [line0, rest @ ..] => {
                     {
+                        let line0 = line0.clone();
+                        let rest = rest.to_vec();
                         let mut line = if ((string_length(&(line0.clone())) > 0) && (string_get(&(line0.clone()), (string_length(&(line0.clone())) - 1)) == '\r')) {
                             string_sub(&(line0.clone()), 0, (string_length(&(line0.clone())) - 1))
                         }
@@ -4884,7 +4911,9 @@ pub fn mp_header_value(headers: String, name: String) -> Option<String> {
                         }
                     }
                 }
-            };
+            }
+            });
+            *go__slot.borrow_mut() = Some(go.clone());
             go(lines.clone())
         }
     }
@@ -4894,7 +4923,11 @@ pub fn mp_disposition_param(disp: String, param: String) -> Option<String> {
         let mut n = string_length(&(disp.clone()));
         let mut plen = string_length(&(param.clone()));
         {
-            /* TODO-RS: recursive local closure (BEAR Q7) */  let go = |start| {
+            /* TODO-RS: recursive local closure (BEAR Q7) */
+            let go__slot: Rc<RefCell<Option<Rc<dyn Fn(i64) -> Option<String> + Drop>>>> = Rc::new(RefCell::new(None));
+            let go__self = go__slot.clone();
+            let go: Rc<dyn Fn(i64) -> Option<String> + Drop> = Rc::new(move |start| {
+                let go = go__self.borrow().clone().unwrap();
                 if ((start.clone() + plen.clone()) > n.clone()) {
                     None
                 }
@@ -4959,7 +4992,8 @@ pub fn mp_disposition_param(disp: String, param: String) -> Option<String> {
                         }
                     }
                 }
-            };
+            });
+            *go__slot.borrow_mut() = Some(go.clone());
             go(0)
         }
     }
@@ -4974,7 +5008,7 @@ pub fn mp_extract_boundary(ct: String) -> Option<String> {
                 {
                     let mut n = string_length(&(ct.clone()));
                     {
-                        let is_trim = |c| {
+                        let is_trim = |c: char| {
                             ((((c.clone() == ' ') || (c.clone() == '\t')) || (c.clone() == '\r')) || (c.clone() == '\n'))
                         };
                         {
@@ -5205,11 +5239,11 @@ pub fn http_recv_chunk(fd: Fd) -> String {
 }
 pub fn ws_plain_transport(fd: Fd) -> WsTransport {
     WsTransport {
-        wt_send: |s| {
+        wt_send: Rc::new(|s: String| {
             http_send_all(fd.clone(), s.clone())
-        }, wt_recv: |_unit| {
+        }), wt_recv: Rc::new(|_unit| {
             http_recv_chunk(fd.clone())
-        }, wt_close: |_unit| {
+        }), wt_close: Rc::new(|_unit| {
             match ocaml_try(|| {
                 unix_close(fd.clone())
             }) {
@@ -5219,9 +5253,9 @@ pub fn ws_plain_transport(fd: Fd) -> WsTransport {
                     }
                 }
             }
-        }, wt_fd: Some(fd.clone()), wt_pending: |_unit| {
+        }), wt_fd: Some(fd.clone()), wt_pending: Rc::new(|_unit| {
             false
-        }
+        })
     }
 }
 pub fn http_read_until_headers(initial: Option<String>, fd: Fd) -> (String, i64) {
@@ -5259,11 +5293,17 @@ pub fn http_header_list(hdr_text: String) -> Vec<(String, String)> {
     {
         let mut lines = string_split_on_char('\n', &(hdr_text.clone()));
         {
-            let mut go = |__arg| match __arg {
+            let go__slot: Rc<RefCell<Option<Rc<dyn Fn(Vec<String>) -> Vec<(String, String)> + Drop>>>> = Rc::new(RefCell::new(None));
+            let go__self = go__slot.clone();
+            let go: Rc<dyn Fn(Vec<String>) -> Vec<(String, String)> + Drop> = Rc::new(move |__arg| {
+                let go = go__self.borrow().clone().unwrap();
+                match __arg.as_slice() {
                 [] => {
                     Vec::new()
                 }, [l0, rest @ ..] => {
                     {
+                        let l0 = l0.clone();
+                        let rest = rest.to_vec();
                         let mut line = if ((string_length(&(l0.clone())) > 0) && (string_get(&(l0.clone()), (string_length(&(l0.clone())) - 1)) == '\r')) {
                             string_sub(&(l0.clone()), 0, (string_length(&(l0.clone())) - 1))
                         }
@@ -5279,7 +5319,9 @@ pub fn http_header_list(hdr_text: String) -> Vec<(String, String)> {
                         }
                     }
                 }
-            };
+            }
+            });
+            *go__slot.borrow_mut() = Some(go.clone());
             go(lines.clone())
         }
     }
@@ -5288,10 +5330,17 @@ pub fn http_lookup_header(headers: Vec<(String, String)>, name: String) -> Optio
     {
         let mut lname = string_lowercase_ascii(&(name.clone()));
         {
-            let mut go = |__arg| match __arg {
+            let go__slot: Rc<RefCell<Option<Rc<dyn Fn(Vec<(String, String)>) -> Option<String> + Drop>>>> = Rc::new(RefCell::new(None));
+            let go__self = go__slot.clone();
+            let go: Rc<dyn Fn(Vec<(String, String)>) -> Option<String> + Drop> = Rc::new(move |__arg| {
+                let go = go__self.borrow().clone().unwrap();
+                match __arg.as_slice() {
                 [] => {
                     None
                 }, [(k, v), rest @ ..] => {
+                    let k = k.clone();
+                    let v = v.clone();
+                    let rest = rest.to_vec();
                     if (string_lowercase_ascii(&(k.clone())) == lname.clone()) {
                         Some(v.clone())
                     }
@@ -5299,7 +5348,9 @@ pub fn http_lookup_header(headers: Vec<(String, String)>, name: String) -> Optio
                         go(rest.clone())
                     }
                 }
-            };
+            }
+            });
+            *go__slot.borrow_mut() = Some(go.clone());
             go(headers.clone())
         }
     }
@@ -5367,7 +5418,7 @@ pub fn http_resp_finish(r: HttpSresp) {
         if !((r.clone()).borrow().hsr_keep.clone()) {
             {
                 match ocaml_try(|| {
-                    /* TODO-RS: Unix.shutdown socket surface (Fd shape, BEAR) */  unix_shutdown((r.clone()).borrow().hsr_fd.clone(), UnixVariant::SHUTDOWN_ALL)
+                    /* TODO-RS: Unix.shutdown socket surface (Fd shape, BEAR) */  unix_shutdown((r.clone()).borrow().hsr_fd.clone(), UnixShutdown::SHUTDOWN_ALL)
                 }) {
                     Ok(__v) => __v, Err(__e) => match __e {
                         _ => {
@@ -5442,7 +5493,13 @@ pub fn http_chunked_decode(s: String, start: i64) -> String {
                                                     *(pos.clone()).borrow_mut() = (line_end.clone() + 2);
                                                     if (size.clone() == 0) {
                                                         {
-                                                            /* TODO-RS: recursive local closure (BEAR Q7) */  let trailers = |p| {
+                                                            /* TODO-RS: recursive local closure (BEAR Q7) */
+                                                            let s = s.clone();
+                                                            let finished = finished.clone();
+                                                            let trailers__slot: Rc<RefCell<Option<Rc<dyn Fn(i64) -> () + Drop>>>> = Rc::new(RefCell::new(None));
+                                                            let trailers__self = trailers__slot.clone();
+                                                            let trailers: Rc<dyn Fn(i64) -> () + Drop> = Rc::new(move |p| {
+                                                                let trailers = trailers__self.borrow().clone().unwrap();
                                                                 if ((((p.clone() + 2) <= n.clone()) && (string_get(&(s.clone()), p.clone()) == '\r')) && (string_get(&(s.clone()), (p.clone() + 1)) == '\n')) {
                                                                     *(finished.clone()).borrow_mut() = true
                                                                 }
@@ -5462,7 +5519,8 @@ pub fn http_chunked_decode(s: String, start: i64) -> String {
                                                                         }
                                                                     }
                                                                 }
-                                                            };
+                                                            });
+                                                            *trailers__slot.borrow_mut() = Some(trailers.clone());
                                                             trailers(deref_clone(&(pos.clone())))
                                                         }
                                                     }
@@ -5511,7 +5569,7 @@ pub fn http_read_body(fd: Fd, initial: String, body_start: i64, clen: i64, chunk
                         Ok(__v) => __v, Err(__e) => match __e {
                             OcamlExn::End_of_file => {
                                 false
-                            }
+                            }, __other => ocaml_reraise(__other)
                         }
                     }
                 }
@@ -5690,7 +5748,7 @@ pub fn http_validate_status_line(line: String) -> i64 {
                                 panic!("Http_bad_upstream");
                             };
                             {
-                                let d = |i| {
+                                let d = |i: i64| {
                                     {
                                         let mut c = string_get(&(line.clone()), i.clone());
                                         {
@@ -5722,7 +5780,7 @@ pub fn http_validate_status_line(line: String) -> i64 {
     }
 }
 pub fn http_validate_headers(hdr_text: String) {
-    match string_split_on_char('\n', &(hdr_text.clone())) {
+    match string_split_on_char('\n', &(hdr_text.clone())).as_slice() {
         [] => {
             panic!("Http_bad_upstream")
         }, [_status, rest @ ..] => {
@@ -5747,7 +5805,7 @@ pub fn http_validate_headers(hdr_text: String) {
                         };
                     }
                 }
-            }, &(rest.clone()))
+            }, &(rest.to_vec()))
         }
     };
 }
@@ -5761,11 +5819,13 @@ pub fn http_content_length(hdrs: Vec<(String, String)>) -> Option<i64> {
                 None
             }
         }, &(hdrs.clone()));
-        match vals.clone() {
+        match vals.as_slice() {
             [] => {
                 None
             }, [first, rest @ ..] => {
                 {
+                    let first = first.clone();
+                    let rest = rest.to_vec();
                     let parse = |v| {
                         {
                             if (v.clone() == "".to_string()) {
@@ -5810,8 +5870,8 @@ pub fn http_is_chunked(hdrs: Vec<(String, String)>) -> bool {
         }, Some(v) => {
             {
                 let mut toks = list_map(|__a| trim_ws_t(__a), &(string_split_on_char(',', &(string_lowercase_ascii(&(v.clone()))))));
-                match list_rev(&(toks.clone())) {
-                    ["chunked", _ @ ..] => {
+                match list_rev(&(toks.clone())).as_slice() {
+                    [__last, ..] if __last.clone() == "chunked".to_string() => {
                         true
                     }, _ => {
                         panic!("Http_bad_upstream")
@@ -5822,12 +5882,12 @@ pub fn http_is_chunked(hdrs: Vec<(String, String)>) -> bool {
     }
 }
 pub fn http_do_request_once(req: HttpReq) -> HttpResp {
-    match http_parse_url((req.clone()).hr_url.clone()) {
+    match http_parse_url((req.clone()).borrow().hr_url.clone()) {
         None => {
             panic!("End_of_file")
         }, Some((host, port, path)) => {
             {
-                let mut proxy_info = match (req.clone()).hr_proxy.clone() {
+                let mut proxy_info = match (req.clone()).borrow().hr_proxy.clone() {
                     None => {
                         None
                     }, Some(purl) => {
@@ -5891,7 +5951,7 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                 {
                     let (connect_host, connect_port, target) = match proxy_info.clone() {
                         Some((ph, pp, _)) => {
-                            (ph.clone(), pp.clone(), (req.clone()).hr_url.clone())
+                            (ph.clone(), pp.clone(), (req.clone()).borrow().hr_url.clone())
                         }, None => {
                             (host.clone(), port.clone(), path.clone())
                         }
@@ -5913,7 +5973,7 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                                     /* TODO-RS: Unix.connect socket surface (Fd shape, BEAR) */  unix_connect(fd.clone(), /* TODO-RS: Unix.ADDR_INET socket surface (Fd shape, BEAR) */  unix_ADDR_INET((addr.clone(), connect_port.clone())));
                                     {
                                         let mut headers = {
-                                            let mut base = list_rev(&(deref_clone(&((req.clone()).hr_headers.clone()))));
+                                            let mut base = list_rev(&(deref_clone(&((req.clone()).borrow().hr_headers.clone()))));
                                             match proxy_info.clone() {
                                                 Some((_, _, Some(ui))) => {
                                                     {
@@ -5982,15 +6042,15 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                                                 format!("{}:{}", host.clone(), port.clone())
                                             };
                                             {
-                                                let mut body = deref_clone(&((req.clone()).hr_body.clone()));
+                                                let mut body = deref_clone(&((req.clone()).borrow().hr_body.clone()));
                                                 {
-                                                    let mut req_txt = format!("{}{}", format!("{} {} HTTP/1.1\r\nHost: {}\r\n", http_method_name((req.clone()).hr_method.clone()), target.clone(), host_hdr.clone()), format!("{}{}", string_concat(&("".to_string()), &(list_map(|(k, v)| {
+                                                    let mut req_txt = format!("{}{}", format!("{} {} HTTP/1.1\r\nHost: {}\r\n", http_method_name((req.clone()).borrow().hr_method.clone()), target.clone(), host_hdr.clone()), format!("{}{}", string_concat(&("".to_string()), &(list_map(|(k, v)| {
                                                         format!("{}{}", k.clone(), format!("{}{}", ": ".to_string(), format!("{}{}", v.clone(), "\r\n".to_string())))
                                                     }, &(headers.clone())))), format!("{}{}", format!("Content-Length: {}\r\nConnection: close\r\n\r\n", string_length(&(body.clone()))), body.clone())));
                                                     {
-                                                        if (deref_clone(&((req.clone()).hr_timeout_ms.clone())) > 0) {
+                                                        if (deref_clone(&((req.clone()).borrow().hr_timeout_ms.clone())) > 0) {
                                                             {
-                                                                let mut secs = ((deref_clone(&((req.clone()).hr_timeout_ms.clone())) as f64) / 1000.0);
+                                                                let mut secs = ((deref_clone(&((req.clone()).borrow().hr_timeout_ms.clone())) as f64) / 1000.0);
                                                                 {
                                                                     /* TODO-RS: Unix.setsockopt_float socket surface (Fd shape, BEAR) */  unix_setsockopt_float(fd.clone(), UnixVariant::SO_RCVTIMEO, secs.clone());
                                                                     /* TODO-RS: Unix.setsockopt_float socket surface (Fd shape, BEAR) */  unix_setsockopt_float(fd.clone(), UnixVariant::SO_SNDTIMEO, secs.clone())
@@ -6001,34 +6061,46 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                                                         {
                                                             let mut pending = ocaml_ref("".to_string());
                                                             {
-                                                                /* TODO-RS: recursive local closure (BEAR Q7) */  let read_head = |_unit| {
+                                                                /* TODO-RS: recursive local closure (BEAR Q7) */
+                                                                let pending__cap = pending.clone();
+                                                                let fd__cap = fd.clone();
+                                                                let read_head__slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> (String, i64) + Drop>>>> = Rc::new(RefCell::new(None));
+                                                                let read_head__self = read_head__slot.clone();
+                                                                let read_head: Rc<dyn Fn(()) -> (String, i64) + Drop> = Rc::new(move |_unit| {
+                                                                    let read_head = read_head__self.borrow().clone().unwrap();
                                                                     {
-                                                                        let mut hdr_end = find_sub(deref_clone(&(pending.clone())), "\r\n\r\n".to_string(), 0);
+                                                                        let mut hdr_end = find_sub(deref_clone(&(pending__cap.clone())), "\r\n\r\n".to_string(), 0);
                                                                         if (hdr_end.clone() >= 0) {
                                                                             {
-                                                                                let mut all = deref_clone(&(pending.clone()));
+                                                                                let mut all = deref_clone(&(pending__cap.clone()));
                                                                                 {
-                                                                                    *(pending.clone()).borrow_mut() = "".to_string();
+                                                                                    *(pending__cap.clone()).borrow_mut() = "".to_string();
                                                                                     (all.clone(), (hdr_end.clone() + 4))
                                                                                 }
                                                                             }
                                                                         }
                                                                         else {
                                                                             {
-                                                                                let mut chunk = http_recv_chunk(fd.clone());
+                                                                                let mut chunk = http_recv_chunk(fd__cap.clone());
                                                                                 {
                                                                                     if (chunk.clone() == "".to_string()) {
                                                                                         panic!("End_of_file");
                                                                                     };
-                                                                                    *(pending.clone()).borrow_mut() = format!("{}{}", deref_clone(&(pending.clone())), chunk.clone());
+                                                                                    *(pending__cap.clone()).borrow_mut() = format!("{}{}", deref_clone(&(pending__cap.clone())), chunk.clone());
                                                                                     read_head(())
                                                                                 }
                                                                             }
                                                                         }
                                                                     }
-                                                                };
+                                                                });
+                                                                *read_head__slot.borrow_mut() = Some(read_head.clone());
                                                                 {
-                                                                    /* TODO-RS: recursive local closure (BEAR Q7) */  let read_response = |_unit| {
+                                                                    /* TODO-RS: recursive local closure (BEAR Q7) */
+                                                                    let fd__cap2 = fd.clone();
+                                                                    let read_response__slot: Rc<RefCell<Option<Rc<dyn Fn(()) -> HttpResp + Drop>>>> = Rc::new(RefCell::new(None));
+                                                                    let read_response__self = read_response__slot.clone();
+                                                                    let read_response: Rc<dyn Fn(()) -> HttpResp + Drop> = Rc::new(move |_unit| {
+                                                                        let read_response = read_response__self.borrow().clone().unwrap();
                                                                         {
                                                                             let (all, body_off) = read_head(());
                                                                             {
@@ -6036,10 +6108,10 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                                                                                 {
                                                                                     let mut lines = string_split_on_char('\n', &(hdr_text.clone()));
                                                                                     {
-                                                                                        let mut status_line = match lines.clone() {
+                                                                                        let mut status_line = match lines.as_slice() {
                                                                                             [] => {
                                                                                                 "".to_string()
-                                                                                            }, [h, _ @ ..] => {
+                                                                                            }, [h, ..] => {
                                                                                                 h.clone()
                                                                                             }
                                                                                         };
@@ -6061,14 +6133,14 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                                                                                                             {
                                                                                                                 let mut clen_opt = http_content_length(hdrs.clone());
                                                                                                                 {
-                                                                                                                    let mut no_body = ((((req.clone()).hr_method.clone() == 5) || (status.clone() == 204)) || (status.clone() == 304));
+                                                                                                                    let mut no_body = ((((req.clone()).borrow().hr_method.clone() == 5) || (status.clone() == 204)) || (status.clone() == 304));
                                                                                                                     {
                                                                                                                         let mut body = if no_body.clone() {
                                                                                                                             "".to_string()
                                                                                                                         }
                                                                                                                         else {
                                                                                                                             if chunked.clone() {
-                                                                                                                                http_read_body(fd.clone(), all.clone(), body_off.clone(), 0, true)
+                                                                                                                                http_read_body(fd__cap2.clone(), all.clone(), body_off.clone(), 0, true)
                                                                                                                             }
                                                                                                                             else {
                                                                                                                                 match clen_opt.clone() {
@@ -6077,7 +6149,7 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                                                                                                                                             "".to_string()
                                                                                                                                         }
                                                                                                                                         else {
-                                                                                                                                            http_read_body(fd.clone(), all.clone(), body_off.clone(), clen.clone(), false)
+                                                                                                                                            http_read_body(fd__cap2.clone(), all.clone(), body_off.clone(), clen.clone(), false)
                                                                                                                                         }
                                                                                                                                     }, None => {
                                                                                                                                         {
@@ -6087,7 +6159,7 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                                                                                                                                                 {
                                                                                                                                                     while deref_clone(&(more.clone())) {
                                                                                                                                                         {
-                                                                                                                                                            let mut c = http_recv_chunk(fd.clone());
+                                                                                                                                                            let mut c = http_recv_chunk(fd__cap2.clone());
                                                                                                                                                             if (c.clone() == "".to_string()) {
                                                                                                                                                                 *(more.clone()).borrow_mut() = false
                                                                                                                                                             }
@@ -6119,7 +6191,8 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                                                                                 }
                                                                             }
                                                                         }
-                                                                    };
+                                                                    });
+                                                                    *read_response__slot.borrow_mut() = Some(read_response.clone());
                                                                     {
                                                                         let mut resp = read_response(());
                                                                         {
@@ -6138,7 +6211,7 @@ pub fn http_do_request_once(req: HttpReq) -> HttpResp {
                                 }
                             }) {
                                 Ok(__v) => __v, Err(__e) => match __e {
-                                    OcamlExn::Unix_error((EAGAIN | EWOULDBLOCK, _, _)) => {
+                                    OcamlExn::Unix_error(UnixErrorCode::EAGAIN | UnixErrorCode::EWOULDBLOCK, _, _) => {
                                         {
                                             match ocaml_try(|| {
                                                 unix_close(fd.clone())
@@ -6203,12 +6276,12 @@ pub fn http_retry_after_secs(hdrs: Vec<(String, String)>) -> i64 {
     }
 }
 pub fn http_do_request(req: HttpReq) -> HttpResp {
-    if (http_parse_url((req.clone()).hr_url.clone()) == None) {
+    if (http_parse_url((req.clone()).borrow().hr_url.clone()) == None) {
         http_do_request_once(req.clone())
     }
     else {
         {
-            let mut idempotent = !(list_mem(&((req.clone()).hr_method.clone()), &(vec![2, 6, 9])));
+            let mut idempotent = !(list_mem(&((req.clone()).borrow().hr_method.clone()), &(vec![2, 6, 9])));
             {
                 /* TODO-RS: recursive local closure (BEAR Q7) */
                 let attempt__slot: Rc<RefCell<Option<Rc<dyn Fn(i64) -> HttpResp + Drop>>>> = Rc::new(RefCell::new(None));
@@ -6276,7 +6349,7 @@ pub fn env_opt(k: String) -> Option<String> {
         Ok(__v) => __v, Err(__e) => match __e {
             OcamlExn::Not_found => {
                 None
-            }
+            }, __other => ocaml_reraise(__other)
         }
     }
 }
@@ -6370,9 +6443,9 @@ pub fn proc_self_args(_unit: ()) -> Vec<String> {
             {
                 let mut parts = string_split_on_char('\0', &(raw.clone()));
                 if (string_get(&(raw.clone()), (string_length(&(raw.clone())) - 1)) == '\0') {
-                    match list_rev(&(parts.clone())) {
+                    match list_rev(&(parts.clone())).as_slice() {
                         [_, rest @ ..] => {
-                            list_rev(&(rest.clone()))
+                            list_rev(&(rest.to_vec()))
                         }, [] => {
                             Vec::new()
                         }
@@ -6847,7 +6920,7 @@ pub fn parse_iso_ms(s: String) -> Option<i64> {
         {
             let mut pos = ocaml_ref(0);
             {
-                let take = |k| {
+                let take = |k: i64| {
                     if ((deref_clone(&(pos.clone())) + k.clone()) > n.clone()) {
                         None
                     }
@@ -7190,11 +7263,11 @@ pub fn time_format_utc(ms: i64, fmt_id: i64) -> String {
                         {
                             let mut mon = (months.clone())[(((month.clone()) - 1)) as usize].clone();
                             {
-                                let p2 = |v| {
+                                let p2 = |v: i64| {
                                     pad_num(v.clone(), 2)
                                 };
                                 {
-                                    let p4 = |v| {
+                                    let p4 = |v: i64| {
                                         {
                                             let mut str = string_of_int(v.clone());
                                             {
