@@ -4530,9 +4530,14 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         sspeced
     };
-    if ej_anon_table_enabled() {
-        Ok(ej_anon_table_arrow(&dtemped))
+    let anoned = if ej_anon_table_enabled() {
+        ej_anon_table_arrow(&dtemped)
     } else {
-        Ok(dtemped)
+        dtemped
+    };
+    if ej_case_merge_enabled() {
+        Ok(ej_case_merge(&anoned))
+    } else {
+        Ok(anoned)
     }
 }
