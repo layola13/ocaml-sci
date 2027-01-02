@@ -112,6 +112,44 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       range(addr, len, "mprotect");
       return 0;
     },
+    // family-npm simple: os/path/util pure faces (OCaml
+    // glue semantics). Browser fallbacks: deviceMemory
+    // GiB or 1GiB, hardwareConcurrency or 1. Byte ranges
+    // bounds-checked loudly via range().
+    npm_totalmem: () => BigInt(osMod ? osMod.totalmem()
+      : (typeof navigator !== "undefined" && navigator.deviceMemory
+         ? navigator.deviceMemory * 1073741824 : 1073741824)),
+    npm_parallelism: () => (osMod
+      ? (osMod.availableParallelism
+         ? osMod.availableParallelism() : osMod.cpus().length)
+      : ((typeof navigator !== "undefined"
+          && navigator.hardwareConcurrency) || 1)),
+    npm_isabs: (p, len) => {
+      const [ptr, n] = range(p, len, "npm_isabs");
+      return (n > 0 && memView()[ptr] === 47) ? 1 : 0;
+    },
+    npm_ns_isabs: (p, len) => {
+      const [ptr, n] = range(p, len, "npm_ns_isabs");
+      return (n > 0 && memView()[ptr] === 47) ? 1 : 0;
+    },
+    npm_iseq: (a, alen, b, blen) => {
+      const [pa, na] = range(a, alen, "npm_iseq a");
+      const [pb, nb] = range(b, blen, "npm_iseq b");
+      if (na !== nb) return 0;
+      const m = memView();
+      for (let i = 0; i < na; i++)
+        if (m[pa + i] !== m[pb + i]) return 0;
+      return 1;
+    },
+    npm_ns_iseq: (a, alen, b, blen) => {
+      const [pa, na] = range(a, alen, "npm_ns_iseq a");
+      const [pb, nb] = range(b, blen, "npm_ns_iseq b");
+      if (na !== nb) return 0;
+      const m = memView();
+      for (let i = 0; i < na; i++)
+        if (m[pa + i] !== m[pb + i]) return 0;
+      return 1;
+    },
   };
   function checkFree(ptr, what) {
     const p = Number(ptr);
