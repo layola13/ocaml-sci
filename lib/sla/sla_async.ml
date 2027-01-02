@@ -801,6 +801,26 @@ let fresh ctx prefix =
   ctx.fresh <- n + 1;
   Printf.sprintf "__ba_%s%d" prefix n
 
+(* shardBY: an expression-only position (an expression-bodied
+   closure body, a match guard) has no enclosing statement
+   list to splice [rw_expr]'s prelude into, so a prelude
+   binding (a Mutex guard temporary from [c.lock().close],
+   a try_lock result, ...) was dropped while the rewritten
+   expression still referenced its fresh name (sq 11268
+   [move || (c_close.lock().close)()] -> undefined
+   [__ba_guard15]).  Wrap prelude + expression in the
+   parser's block shape ([if true { pre; tail }], the same
+   shape a block-bodied closure parses to and [rw_block]
+   splices its tail prelude into), so the binding lives
+   exactly where the reference is. *)
+let wrap_pre span pre e =
+  match pre with
+  | [] -> e
+  | _ ->
+      expr ~span
+        (If_expr
+           (bool_lit ~span true, { stmts = pre; tail = Some e }, None))
+
 (* ---- face4 go/Chan/select helpers ---- *)
 
 let chan_slot_name elem =
@@ -5476,10 +5496,10 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
                guard =
                  Option.map
                    (fun g ->
-                      let (_, g', _) =
+                      let (pre, g', _) =
                         rw_expr ctx mode env' ~allow_await:false g
                       in
-                      g')
+                      wrap_pre g.espan pre g')
                    arm.guard;
                body = rw_block ctx mode env' arm.body })
           arms
@@ -5639,9 +5659,10 @@ let rec rw_expr ctx mode env ~allow_await (e : expr) :
       ctx.cur_ret_dyn <- None;
       ctx.ret_tail_armed <- false;
       ctx.loop_guard_envs <- [];
-      let (_, body', bv) =
+      let (pre, body', bv) =
         rw_expr ctx mode env' ~allow_await:false body
       in
+      let body' = wrap_pre span pre body' in
       ctx.cur_ret_dyn <- saved_ret_dyn;
       ctx.ret_tail_armed <- saved_armed;
       ctx.loop_guard_envs <- saved_loop_guards;
