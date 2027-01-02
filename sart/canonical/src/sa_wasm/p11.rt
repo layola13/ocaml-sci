@@ -107,6 +107,7 @@ use std::collections::HashMap;
         whole.push_str(GLUE_HEAD);
         whole.push_str(GLUE_SYS);
         whole.push_str(GLUE_LIBC);
+        whole.push_str(GLUE_HTTP);
         whole.push_str(GLUE_TAIL);
         let body = whole.replace(
             "  const imports = {};\n", prelude);
