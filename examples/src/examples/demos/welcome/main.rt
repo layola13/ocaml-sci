@@ -44,10 +44,10 @@ pub fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
 pub fn init() -> i32 {
     let root: i32 = unsafe { pc_app_root() };
     unsafe { pc_scene_envAtlas(28, 0.25); }
-    unsafe { pc_set(root, 44, 0.25); }
-    unsafe { pc_set(root, 47, 3.0); }
-    unsafe { pc_set3(root, 41, 0.149, 0.188, 0.204); }
-    unsafe { pc_set(root, 40, 0.035); }
+    unsafe { pc_scene_skyboxIntensity(root, 0.25); }
+    unsafe { pc_scene_fogType(root, 3.0); }
+    unsafe { pc_scene_fogColor(root, 0.149, 0.188, 0.204); }
+    unsafe { pc_scene_fogDensity(root, 0.035); }
     let floor: i32 = shape(root, 2, 0.149, 0.188, 0.204, 0.93, 0.0, 0.0, 0.0, 200.0, 1.0, 200.0);
     unsafe { pc_material_opacity(floor, 0.65); }
     unsafe { pc_material_blendType(floor, 2.0);
@@ -102,9 +102,9 @@ pub fn init() -> i32 {
     let camera: i32 = unsafe { pc_new_Entity() };
     *CAMERA.lock().unwrap() = camera;
     unsafe { pc_addComponent_camera(camera); }
-    unsafe { pc_set(*CAMERA.lock().unwrap(), 30, 34.0); }
-    unsafe { pc_set(*CAMERA.lock().unwrap(), 31, 0.1); }
-    unsafe { pc_set(*CAMERA.lock().unwrap(), 32, 100.0); }
+    unsafe { pc_camera_fov(*CAMERA.lock().unwrap(), 34.0); }
+    unsafe { pc_camera_nearClip(*CAMERA.lock().unwrap(), 0.1); }
+    unsafe { pc_camera_farClip(*CAMERA.lock().unwrap(), 100.0); }
     unsafe { pc_setLocalPosition(camera, 1.1, 1.5, 5.0); }
     unsafe { pc_addChild(root, camera); }
     unsafe { pc_lookAt(*CAMERA.lock().unwrap(), 0.0, 0.5, 0.0); }
@@ -124,12 +124,12 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
     unsafe { pc_lookAt(box_e, 0.0, y, 0.0); }
     let light: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_light(light, 2); }
-    unsafe { pc_set3(light, 20, r, g, b); }
-    unsafe { pc_set(light, 21, 2.5); }
-    unsafe { pc_set(light, 22, 10.0); }
-    unsafe { pc_set(light, 23, 40.0); }
-    unsafe { pc_set(light, 24, 60.0); }
-    unsafe { pc_set(light, 25, 1.0); }
+    unsafe { pc_light_color(light, r, g, b); }
+    unsafe { pc_light_intensity(light, 2.5); }
+    unsafe { pc_light_range(light, 10.0); }
+    unsafe { pc_light_innerConeAngle(light, 40.0); }
+    unsafe { pc_light_outerConeAngle(light, 60.0); }
+    unsafe { pc_light_castShadows(light, 1.0); }
     unsafe { pc_setLocalEulerAngles(light, 90.0, 0.0, 0.0); }
     unsafe { pc_setLocalScale(light, 0.5, 1.0, 2.0); }
     unsafe { pc_addChild(box_e, light); }
@@ -145,7 +145,7 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
 pub fn tick(dt_micros: i32) -> i32 {
     let aspect: f64 = unsafe { pc_aspect_milli() } as f64 / 1000.0;
     let fit: f64 = 40.0 / aspect;
-    if fit > 34.0 { unsafe { pc_set(*CAMERA.lock().unwrap(), 30, fit); } }
+    if fit > 34.0 { unsafe { pc_camera_fov(*CAMERA.lock().unwrap(), fit); } }
     let mut dt: f64 = dt_micros as f64 * 0.000001;
     if dt > 0.0333333 { dt = 0.0333333; }
     let mut height: f64 = 0.0;

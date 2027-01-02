@@ -70,8 +70,8 @@ pub fn rt_cos(x: f64) -> f64 {
 fn strip(root: i32, x: f64) {
     let light: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_light(light, 3); }
-    unsafe { pc_set(light, 21, 30.0); }
-    unsafe { pc_set(light, 22, 12.0); }
+    unsafe { pc_light_intensity(light, 30.0); }
+    unsafe { pc_light_range(light, 12.0); }
     unsafe { pc_setLocalPosition(light, x, 4.9, 0.0);
     unsafe { pc_setLocalScale(light, 0.07, 1.0, 11.0); } }
     unsafe { pc_addChild(root, light); }
@@ -79,12 +79,12 @@ fn strip(root: i32, x: f64) {
 fn headlight(root: i32, x: f64) {
     let light: i32 = unsafe { pc_new_Entity() };
     unsafe { pc_addComponent_light(light, 2); }
-    unsafe { pc_set3(light, 20, 0.85, 0.92, 1.0); }
-    unsafe { pc_set(light, 21, 10.0); }
-    unsafe { pc_set(light, 22, 16.0); }
-    unsafe { pc_set(light, 23, 12.0); }
-    unsafe { pc_set(light, 24, 28.0); }
-    unsafe { pc_set(light, 27, 1.0); }
+    unsafe { pc_light_color(light, 0.85, 0.92, 1.0); }
+    unsafe { pc_light_intensity(light, 10.0); }
+    unsafe { pc_light_range(light, 16.0); }
+    unsafe { pc_light_innerConeAngle(light, 12.0); }
+    unsafe { pc_light_outerConeAngle(light, 28.0); }
+    unsafe { pc_light_volumetricScattering(light, 1.0); }
     unsafe { pc_setLocalPosition(light, x, 0.6, 2.0); }
     unsafe { pc_setLocalEulerAngles(light, 0.0 - 84.0, 0.0, 0.0); }
     unsafe { pc_addChild(root, light); }
