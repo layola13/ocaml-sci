@@ -3876,5 +3876,9 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         out.push_str(&format!(
             "export const main = {};\n", main_wrap));
     }
-    Ok(out)
+    if ej_reg_rename() {
+        Ok(ej_rename_regs(&out))
+    } else {
+        Ok(out)
+    }
 }
