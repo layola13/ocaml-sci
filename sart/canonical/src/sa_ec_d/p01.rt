@@ -490,7 +490,7 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
         "sa_std_fs_metadata_json" if n >= 3 =>
             "  return (uint64_t)(sa_cx_fs_std_metadata((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 1, (void *)(uintptr_t)sa_p2));",
         "sa_std_fs_read_link" if n >= 3 =>
-            "  return (uint64_t)(sa_cx_fs_read_link((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2));",
+            "  { int32_t sa_st = sa_cx_fs_read_link((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2); if (sa_st == 0 && sa_p2) { uint64_t sa_h = *(uint64_t *)sa_p2; if (sa_h) *(uint64_t *)sa_p2 = sa_cx_desc_new((const char *)sa_fmt_data(sa_h), sa_fmt_len(sa_h)); } return (uint64_t)(int64_t)sa_st; }",
         "sa_std_fs_remove" if n >= 2 =>
             "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 0, 0));",
         "sa_std_fs_try_exists" if n >= 3 =>

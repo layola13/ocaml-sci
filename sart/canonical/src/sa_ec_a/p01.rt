@@ -585,7 +585,7 @@ pub fn ec_body_b1(name: &str, n: usize) -> Option<String> {
         sa_base::__INTERN_375 if n >= 4 =>
             "  return (uint64_t)(int64_t)sa_cx_fs_open_out(sa_p0, (int64_t)sa_p1, sa_p2 ? 14 : 6, sa_p3);",
         sa_base::__INTERN_113 if n >= 3 =>
-            "  return (uint64_t)(int64_t)sa_cx_fs_canonicalize(sa_p0, (int64_t)sa_p1, sa_p2);",
+            "  { int32_t sa_st = sa_cx_fs_canonicalize(sa_p0, (int64_t)sa_p1, sa_p2); if (sa_st == 0 && sa_p2) { uint64_t sa_h = *(uint64_t *)sa_p2; if (sa_h) *(uint64_t *)sa_p2 = sa_cx_desc_new((const char *)sa_fmt_data(sa_h), sa_fmt_len(sa_h)); } return (uint64_t)(int64_t)sa_st; }",
         _ => return None,
     };
     Some(String::from(s))
