@@ -13820,7 +13820,35 @@ pub fn ej_ap_walk(
     (out, keys)
 }
 
+// port48: assign-pair repeat. After port47's
+// cap120/min20 pass, three more passes with
+// wider caps (320/8, 160/10, 160/5) pick up the
+// next assign-call pair shapes each time (new
+// adjacencies form as sites collapse). Same
+// transform and proofs as port47; sim on
+// connect47: raw -69,812 gzip9 -15,282
+// brotli11 -2,339 three-negative, stdout
+// byte-identical, runtime noise. The AA
+// array-return face was larger raw but ~20%
+// slower (array allocation), rejected.
+// SA_JS_ASSIGN_PAIR_REPEAT=0 restores port47
+// verbatim.
+pub fn ej_assign_pair_repeat_enabled() -> bool {
+    match std::env::var("SA_JS_ASSIGN_PAIR_REPEAT") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 pub fn ej_assign_pair(text: &str) -> String {
+    ej_assign_pair_cap(text, 120, 20)
+}
+
+pub fn ej_assign_pair_cap(
+    text: &str,
+    cap: usize,
+    min_count: i64,
+) -> String {
     let b = text.as_bytes();
     let n = b.len();
     let mut i: usize = 0;
@@ -13865,12 +13893,12 @@ pub fn ej_assign_pair(text: &str) -> String {
             x.1.cmp(&y.1)
         }
     });
-    // Select count>=20, cap 120 shapes; helper
+    // Select count>=min_count, cap shapes; helper
     // names absent from the text.
     let mut selected: Vec<(String, String)> = Vec::new();
     let mut ci: usize = 0;
-    while ci < counts.len() && selected.len() < 120 {
-        if counts[ci].0 < 20 {
+    while ci < counts.len() && selected.len() < cap {
+        if counts[ci].0 < min_count {
             break;
         }
         let mut name = String::new();

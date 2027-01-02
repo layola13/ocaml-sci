@@ -4596,9 +4596,19 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         wide_done
     };
     // port47: assign-call pair helper (sa_ej_b).
-    if ej_assign_pair_enabled() {
-        Ok(ej_assign_pair(&triple_done))
+    let assigned = if ej_assign_pair_enabled() {
+        ej_assign_pair(&triple_done)
     } else {
-        Ok(triple_done)
+        triple_done
+    };
+    // port48: assign-pair repeat, wider caps.
+    if ej_assign_pair_repeat_enabled() {
+        Ok(ej_assign_pair_cap(
+            &ej_assign_pair_cap(
+                &ej_assign_pair_cap(&assigned, 320, 8),
+                160, 10),
+            160, 5))
+    } else {
+        Ok(assigned)
     }
 }
