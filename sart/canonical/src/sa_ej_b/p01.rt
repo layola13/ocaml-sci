@@ -9035,6 +9035,22 @@ pub fn ej_case_merge_enabled() -> bool {
     }
 }
 
+// port37-case-inline: port36 skipped any switch whose
+// body contains braces, leaving most dispatch cases
+// (if-status-check bodies) unmerged. Allow brace
+// bodies (labels only at switch depth, nested
+// switch/continue anywhere skips, quote/slash still
+// skips) and additionally inline small terminated
+// multi-entry cases at all their direct jump sites
+// when the byte gain is positive. SA_JS_CASE_INLINE=0
+// restores port36 verbatim.
+pub fn ej_case_inline_enabled() -> bool {
+    match std::env::var("SA_JS_CASE_INLINE") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 pub fn ej_cm_terminated(body: &str) -> bool {
     let b = body.as_bytes();
     let mut e = b.len();
@@ -9190,6 +9206,7 @@ pub fn ej_cm_merge_switch(
     labels_in: &Vec<i64>,
     bodies_in: &Vec<String>,
     pc: &str,
+    inline: bool,
 ) -> String {
     let mut labels: Vec<i64> = Vec::new();
     let mut bodies: Vec<String> = Vec::new();
@@ -9345,6 +9362,110 @@ pub fn ej_cm_merge_switch(
             }
             ji += 1;
         }
+        if !applied && inline {
+            // port37: inline the best-gain small
+            // terminated case at all its direct jump
+            // sites, then delete the case.
+            let mut best_gain: i64 = 0;
+            let mut best_ti: i64 = -1;
+            let mut ti: usize = 0;
+            while ti < labels.len() {
+                let lab = labels[ti];
+                if lab > 0 && !fall[ti] && term[ti]
+                    && !bodies[ti].contains('{')
+                {
+                    let mut sites: i64 = 0;
+                    let mut self_site = false;
+                    let mut jj: usize = 0;
+                    while jj < jumps.len() {
+                        if jumps[jj].6 < 0
+                            && jumps[jj].5 == lab
+                        {
+                            sites += 1;
+                            if jumps[jj].0 == ti {
+                                self_site = true;
+                            }
+                        }
+                        jj += 1;
+                    }
+                    if sites > 0 && !self_site
+                        && sites == ej_cm_count(&jumps, lab)
+                    {
+                        let mut digits: i64 = 1;
+                        let mut v = lab;
+                        while v >= 10 {
+                            v /= 10;
+                            digits += 1;
+                        }
+                        let body_len =
+                            bodies[ti].len() as i64;
+                        let jump_len = pc.len() as i64
+                            + 1 + digits + 7;
+                        let gain = 6 + digits + body_len
+                            - sites * (body_len - jump_len);
+                        if gain > best_gain {
+                            best_gain = gain;
+                            best_ti = ti as i64;
+                        }
+                    }
+                }
+                ti += 1;
+            }
+            if best_ti >= 0 {
+                let ti = best_ti as usize;
+                let lab = labels[ti];
+                let tbody = bodies[ti].clone();
+                // collect sites, apply descending start
+                // within each site body
+                let mut ss: Vec<(usize, usize, usize)> =
+                    Vec::new();
+                let mut jj: usize = 0;
+                while jj < jumps.len() {
+                    if jumps[jj].6 < 0
+                        && jumps[jj].5 == lab
+                    {
+                        ss.push((
+                            jumps[jj].0,
+                            jumps[jj].1,
+                            jumps[jj].2,
+                        ));
+                    }
+                    jj += 1;
+                }
+                let mut a: usize = 0;
+                while a < ss.len() {
+                    let mut c = a + 1;
+                    while c < ss.len() {
+                        if ss[c].0 < ss[a].0
+                            || (ss[c].0 == ss[a].0
+                                && ss[c].1 > ss[a].1)
+                        {
+                            let tmp = ss[a];
+                            ss[a] = ss[c];
+                            ss[c] = tmp;
+                        }
+                        c += 1;
+                    }
+                    a += 1;
+                }
+                let mut si: usize = 0;
+                while si < ss.len() {
+                    let (site, start, end) = ss[si];
+                    let site_body = bodies[site].clone();
+                    bodies[site] = format!(
+                        "{}{}{}",
+                        &site_body[..start],
+                        tbody,
+                        &site_body[end..]
+                    );
+                    si += 1;
+                }
+                labels.remove(ti);
+                bodies.remove(ti);
+                term.remove(ti);
+                applied = true;
+            }
+        }
         if !applied {
             break;
         }
@@ -9366,7 +9487,7 @@ pub fn ej_cm_merge_switch(
     out
 }
 
-pub fn ej_case_merge(text: &str) -> String {
+pub fn ej_case_merge(text: &str, inline: bool) -> String {
     let b = text.as_bytes();
     let n = b.len();
     let mut i: usize = 0;
@@ -9446,9 +9567,18 @@ pub fn ej_case_merge(text: &str) -> String {
                             k = ej_skip_string(b, k);
                             continue;
                         }
+                        if c2 == 47 {
+                            // slash: regex/comment/division
+                            // shapes stay unmerged (port37)
+                            ok = false;
+                            k += 1;
+                            continue;
+                        }
                         if c2 == 123 {
                             depth += 1;
-                            ok = false;
+                            if !inline {
+                                ok = false;
+                            }
                             k += 1;
                             continue;
                         }
@@ -9460,7 +9590,7 @@ pub fn ej_case_merge(text: &str) -> String {
                             k += 1;
                             continue;
                         }
-                        if depth == 1 && ej_is_ident_start(c2) {
+                        if depth >= 1 && ej_is_ident_start(c2) {
                             let w0 = k;
                             while k < n
                                 && ej_is_ident_char(b[k])
@@ -9468,9 +9598,13 @@ pub fn ej_case_merge(text: &str) -> String {
                                 k += 1;
                             }
                             let w = &text[w0..k];
-                            if w == "switch" || w == "continue" {
+                            if (w == "switch"
+                                || w == "continue")
+                                && (w0 == 0 || b[w0 - 1] != 46)
+                            {
                                 ok = false;
-                            } else if w == "default"
+                            } else if depth == 1
+                                && w == "default"
                                 && (w0 == 0 || b[w0 - 1] != 46)
                             {
                                 if k < n && b[k] == 58 {
@@ -9479,7 +9613,8 @@ pub fn ej_case_merge(text: &str) -> String {
                                 } else {
                                     ok = false;
                                 }
-                            } else if w == "case"
+                            } else if depth == 1
+                                && w == "case"
                                 && (w0 == 0 || b[w0 - 1] != 46)
                             {
                                 let mut m = k;
@@ -9550,7 +9685,9 @@ pub fn ej_case_merge(text: &str) -> String {
                             li += 1;
                         }
                         let merged =
-                            ej_cm_merge_switch(&lab, &bod, pc);
+                            ej_cm_merge_switch(
+                                &lab, &bod, pc, inline,
+                            );
                         if !merged.is_empty() {
                             repl.push((
                                 body0,

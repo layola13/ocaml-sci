@@ -4536,7 +4536,7 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         dtemped
     };
     if ej_case_merge_enabled() {
-        Ok(ej_case_merge(&anoned))
+        Ok(ej_case_merge(&anoned, ej_case_inline_enabled()))
     } else {
         Ok(anoned)
     }
