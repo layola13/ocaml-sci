@@ -3109,7 +3109,11 @@ pub fn parse_closure_params(st: &mut State) -> (Vec<ClosureParam>, Vec<Stmt>) {
            accepted and dropped like [mut]. */
         if accept_sym( st , Ampersand) {
           ignore( (accept_kw( st , "mut"))) };
-        let name = expect_ident( st , "a closure parameter name") ;
+        /* batch31: a closure parameter may bear an SLA
+           keyword name ([|type: &Ticket| ...], sq.sla:8022
+           body shape); the position is unambiguous, like
+           fn/field names (expect_name). */
+        let name = expect_name( st , "a closure parameter name") ;
         if ocaml_list::exists(|p: sla_ast::ClosureParam| p.cpname == name.clone(), acc.clone())
         {
           err( st
@@ -3118,6 +3122,24 @@ pub fn parse_closure_params(st: &mut State) -> (Vec<ClosureParam>, Vec<Stmt>) {
           if accept_sym( st , Colon) { Some( (parse_ty(false, st)))
           } else { None }
         ;
+        /* batch31: a qualified annotation ([|t: &crate::Ticket|],
+           sq.sla:8022 body shape) names the same declared
+           struct as the plain form; strip the path prefix so
+           iterator element matching sees [Ticket]. */
+        let cpty = match cpty {
+          Some(Ty::Ref_ty(inner)) => match *inner {
+            Ty::Struct_ty(n) if n.contains("::") => {
+              let plain = n.rsplit("::").next().unwrap_or(&n).to_string();
+              Some(Ty::Ref_ty(Box::new(Ty::Struct_ty(plain))))
+            }
+            other => Some(Ty::Ref_ty(Box::new(other))),
+          },
+          Some(Ty::Struct_ty(n)) if n.contains("::") => {
+            let plain = n.rsplit("::").next().unwrap_or(&n).to_string();
+            Some(Ty::Struct_ty(plain))
+          }
+          other => other,
+        };
         let acc = cons(sla_ast::ClosureParam { cpname: name, cpty }, acc) ;
         if accept_sym(st, Comma) { loop_(st, acc, pre)
         } else { (ocaml_list::rev( acc), ocaml_list::rev( pre)) } },
@@ -3811,6 +3833,21 @@ _ => {
          name (render.rt binder), not a goroutine spawn. */
       advance( st);
       sla_ast::Expr { edesc : Ident( "go"), espan : sp } },
+   Keyword(__s) if (st.rattle_compat
+        && !matches!(__s.as_str(),
+            "if" | "else" | "match" | "switch" | "unsafe" | "return"
+            | "break" | "continue" | "while" | "for" | "let" | "const"
+            | "fn" | "struct" | "enum" | "trait" | "impl" | "mod"
+            | "pub" | "extern" | "async" | "await" | "defer" | "select"
+            | "using" | "as" | "in" | "mut")) => {
+      /* batch31: an SLA keyword that cannot start an
+         expression reads as an ordinary name in compat
+         source ([type.n] under a [|type: &Ticket|] closure
+         parameter, sq.sla:8022 body shape), mirroring the
+         [go] binder rule above.  Expression-start keywords
+         keep their constructs and diagnostics. */
+      advance( st);
+      sla_ast::Expr { edesc : Ident( __s), espan : sp } },
    Symbol (L_brace) => {
       /* slabob R6: block expression in value position
          ([for chunk in [ihdr, { let mut d = ...; d }]],
@@ -12212,6 +12249,68 @@ pub fn mr_expand_tokens(toks: Vec<sla_lexer::Token>) -> Vec<sla_lexer::Token> {
                     }
                 } else {
                     mr_err(toks[i].span, format!("expected {{ (matcher) => {{body}}; ... }} after macro_rules! {}", mname));
+                }
+            }
+            // batch31: qualified macro invocation
+            // ([crate::t!("...")], [a::b::t!(...)],
+            // [::t!(...)], bob.sla:1307 t! expansion parse
+            // wall): when the last path segment names a
+            // known/builtin macro, expand it and drop the
+            // path -- leaving [crate::] in front of the
+            // expansion block was the parse error.  An
+            // unknown last segment keeps the tokens (the
+            // parser's associated-call diagnostics apply).
+            {
+                let mut j = i;
+                if toks[j].kind == Symbol(Double_colon) {
+                    j += 1;
+                }
+                let mut last: Option<String> = None;
+                let mut k = j;
+                while k < toks.len() {
+                    match ident_name(&toks[k]) {
+                        Some(seg) => {
+                            last = Some(seg.to_string());
+                            if k + 2 < toks.len()
+                                && toks[k + 1].kind == Symbol(Double_colon)
+                                && ident_name(&toks[k + 2]).is_some()
+                            {
+                                k += 2;
+                            } else {
+                                break;
+                            }
+                        }
+                        None => break,
+                    }
+                }
+                if (k > j || j > i)
+                    && k + 2 < toks.len()
+                    && is_bang(&toks[k + 1])
+                    && mr_is_open(toks[k + 2].kind.clone())
+                {
+                    let mname = last.unwrap();
+                    if table.contains_key(&mname)
+                        || mr_builtin_names.contains(&mname.as_str())
+                    {
+                        match mr_split_group_at(toks, k + 2) {
+                            Some((inner, end)) => {
+                                if depth >= 64 {
+                                    mr_err(toks[i].span, format!("macro_rules! {}: expansion depth limit (64) exceeded; recursive macro?", mname));
+                                }
+                                let expanded = match table.get(&mname).cloned() {
+                                    Some(arms) => mr_expand_invocation(mname.clone(), toks[k].span, arms, inner),
+                                    None => mr_builtin_expand(mname.clone(), toks[k].span, inner),
+                                };
+                                let expanded = scan(table, depth + 1, &expanded);
+                                acc.extend(expanded);
+                                i = end;
+                                continue;
+                            }
+                            None => {
+                                mr_err(toks[k].span, format!("macro invocation {}!: unbalanced delimiters", mname));
+                            }
+                        }
+                    }
                 }
             }
             // name! <group>: expand when known/builtin or non-brace group.

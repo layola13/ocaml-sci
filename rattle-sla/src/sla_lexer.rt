@@ -1151,6 +1151,27 @@ pub fn next_raw(st: &mut State) -> Token {
                 }
                 None => {
                     if stop == start + 1
+                        && c == b'r'
+                        && stop + 1 < len
+                        && byte_at(&st.src, stop) == b'#'
+                        && is_ident_start(byte_at(&st.src, stop + 1))
+                    {
+                        // batch31: Rust raw identifier [r#type]
+                        // (sq.sla:8022 closure parameter name
+                        // shape): the [r#] prefix is dropped and
+                        // the name lexes as an ordinary ident,
+                        // even when it is an SLA keyword.
+                        let mut stop2 = stop + 1;
+                        while stop2 < len
+                            && is_ident_char(byte_at(&st.src, stop2))
+                        {
+                            stop2 += 1;
+                        }
+                        st.i = stop2;
+                        let text = sub(&st.src, stop + 1, stop2);
+                        let lexeme = sub(&st.src, start, stop2);
+                        make_lexeme(st, Kind::Ident(text), lexeme, start)
+                    } else if stop == start + 1
                         && c == b'b'
                         && stop < len
                         && byte_at(&st.src, stop) == b'\''
