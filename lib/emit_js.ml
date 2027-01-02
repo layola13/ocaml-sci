@@ -6136,6 +6136,11 @@ function __fs_file_sync(h) {
 function __fs_file_truncate(h, size) {
   const e = __fs_entry(h);
   if (!e) { __last_errno = 9; return 2; }
+  /* js261: Node ftruncateSync silently truncates to 0 for a
+     negative length and answers success; the interpreter's
+     Unix.truncate answers EINVAL (1) and leaves the file
+     alone. */
+  if ($t(size) < 0) { __last_errno = 22; return 1; }
   try { __fs_need().ftruncateSync(e.fd, $t(size)); return 0; }
   catch (err) { return __fs_err(err); }
 }
