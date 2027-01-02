@@ -56,7 +56,7 @@ export const PROP = {
   skyboxIntensity: 44, gamma: 45, toneMapping: 46,
   fogType: 47, fogStart: 48, fogEnd: 49,
   // entity
-  enabled: 50,
+  enabled: 50, useLighting: 51,
 };
 const f64 = bits => { const b = new ArrayBuffer(8); new DataView(b).setBigUint64(0, BigInt.asUintN(64, bits), true); return new DataView(b).getFloat64(0, true); };
 const i32 = v => Number(BigInt.asIntN(32, v));
@@ -333,7 +333,10 @@ export function createThinHost(pc, app) {
     pc_logo_place: ([h, x, y, z, ex, ey, ez]) => {
       const src = get(h), e = new pc.Entity();
       e.addComponent('render', { type: 'asset' });
-      e.render.meshInstances = [new pc.MeshInstance(src.logoMesh, src.mat, e)];
+      const lm = new pc.StandardMaterial();
+      lm.diffuse.set(1, 0.98, 0.96); lm.emissive.set(1, 0.949, 0.902);
+      lm.emissiveIntensity = 8; lm.glossiness = 0.7; lm.update();
+      e.render.meshInstances = [new pc.MeshInstance(src.logoMesh, lm, e)];
       e.setLocalPosition(f64(x), f64(y), f64(z));
       e.setLocalEulerAngles(f64(ex), f64(ey), f64(ez));
       src.e.addChild(e);
@@ -422,6 +425,7 @@ function setProp(pc, app, o, prop, v) {
     case PROP.skyboxIntensity: app.scene.skyboxIntensity = v; break;
     case PROP.gamma: app.scene.gammaCorrection = v; break;
     case PROP.toneMapping: app.scene.toneMapping = v; break;
+    case PROP.useLighting: m.useLighting = !!v; m.update(); break;
     case PROP.enabled: e.enabled = !!v; break;
     default: throw new Error('pc-thin: unknown prop ' + prop);
   }

@@ -105,15 +105,15 @@ fn shape(parent: i32, kind: i32, r: f64, g: f64, b: f64, gloss: f64,
 }
 fn init() -> i32 {
     let root: i32 = pc_app_root();
-    pc_scene_envAtlas(28, 1.0);
-    pc_set(root, 44, 1.0);
-    pc_set3(root, 42, 0.35, 0.4, 0.45);
+    pc_scene_envAtlas(28, 0.25);
+    pc_set(root, 44, 0.25);
     pc_set(root, 47, 3.0);
     pc_set3(root, 41, 0.149, 0.188, 0.204);
     pc_set(root, 40, 0.035);
     shape(root, 2, 0.149, 0.188, 0.204, 0.93, 0.0, 0.0, 0.0, 200.0, 1.0, 200.0);
     let backdrop: i32 = shape(root, 1, 0.149, 0.188, 0.204, 0.5, 0.0, 0.0, 0.0, 120.0, 120.0, 120.0);
     pc_set(backdrop, 10, 1.0);
+    pc_set(backdrop, 51, 0.0);
     CUBE = pc_new_Entity();
     pc_addChild(root, CUBE);
     BODY = pc_new_Entity();
@@ -125,7 +125,6 @@ fn init() -> i32 {
         1.0, 0.671, 0.271, 0.941, 0.396, 0.188);
     pc_addChild(CUBE, BODY);
     let body: i32 = BODY;
-    pc_set3(body, 2, 1.0, 0.949, 0.902);
     pc_logo_point(body, 0, 0.0 - 76.0, 127.0);
     pc_logo_point(body, 1, 76.0, 51.0);
     pc_logo_point(body, 2, 0.0 - 76.0, 0.0 - 25.0);
