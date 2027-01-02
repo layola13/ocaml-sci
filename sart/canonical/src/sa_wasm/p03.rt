@@ -497,7 +497,9 @@ use std::collections::HashMap;
                 || n == "sa_str_trim_ascii_start_index"
                 || n == "sa_str_trim_ascii_end_len"
                 || n == "sa_fmt_i64_into"
-                || n == "sa_string_concat";
+                || n == "sa_string_concat"
+                || n == "fd_open" || n == "fd_read"
+                || n == "fd_close";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;
