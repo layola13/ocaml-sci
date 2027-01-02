@@ -4210,7 +4210,9 @@ pub fn lp_emit_reldup_helpers(ctx: &mut Ctx, mut idx: i64) {
     }
 }
 pub fn lower_program(prog: Program) -> String {
+    sla_error::profile("lower_entry");
     let mut prog = rewrite_tuple_struct_ctors(prog);
+    sla_error::profile("after_rewrite");
     relelems_helpers().as_mut().unwrap().clear();
     *relelems_helper_order() = Vec::new();
     move_helpers().clear();
@@ -4223,8 +4225,11 @@ pub fn lower_program(prog: Program) -> String {
     *fresh_home_ctr() = 0;
     *vgrow_used() = false;
     let prog = sla_async::transform_program(prog);
+    sla_error::profile("after_async");
     let mut prog = sla_mono::monomorphize(prog);
+    sla_error::profile("after_mono");
     let ((structs, enums)) = build_layouts(prog.clone());
+    sla_error::profile("after_layouts");
     let mut ndecls = prog.decls.len() as i64;
     let mut sigs: HashMap<String, FuncDecl> = HashMap::new();
     let mut methods: HashMap<(String, String), (FuncDecl, SelfKind)> = HashMap::new();

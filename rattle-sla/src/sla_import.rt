@@ -14146,6 +14146,7 @@ pub fn expand_source_import(
     let mut surfaces: Vec<sla_parser::TypeSurface> = Vec::new();
     let root_toks =
         walk_import_graph(decl_target, dir, &src, &mut files, &mut surfaces);
+    crate::sla_error::profile("after_walk");
     let seed = {
         let (mut structs, mut enums, mut generic_fns, mut variants) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -14181,6 +14182,7 @@ pub fn expand_source_import(
     // never twice, so an owned argument is expanded (and released)
     // exactly once per invocation; a same-name definition in the file
     // itself shadows the seed.
+    crate::sla_error::profile("after_seed");
     let macro_seed = {
         let mut seen: HashSet<String> = HashSet::with_capacity(16);
         let mut entries: Vec<(&str, &[Token])> = vec![("", &root_toks)];
@@ -14210,6 +14212,7 @@ pub fn expand_source_import(
         }
         out
     };
+    crate::sla_error::profile("after_macro_seed");
     // Phase two: seeded parse + splice.
     let mut expander = Expander {
         files,
@@ -14223,7 +14226,9 @@ pub fn expand_source_import(
         &expander.macro_seed,
         &root_toks,
     );
+    crate::sla_error::profile("after_root_parse");
     let decls = expander.expand_decls(dir, true, root.decls);
+    crate::sla_error::profile("after_expand_decls");
     Program { decls }
 }
 

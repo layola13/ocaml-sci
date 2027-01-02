@@ -228,3 +228,78 @@ pub fn warn(span: Span, msg: impl AsRef<str> + Drop) {
         }
     }
 }
+
+// Batch19 profile probe (env SLA_PROFILE=1): phase RSS to stderr.
+static PROFILE_T0: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+pub fn profile(phase: &str) {
+    if std::env::var("SLA_PROFILE").is_ok() {
+        let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let mut rss = "?".to_string();
+        let mut hwm = "?".to_string();
+        for line in st.lines() {
+            if line.starts_with("VmRSS:") { rss = line.to_string(); }
+            if line.starts_with("VmHWM:") { hwm = line.to_string(); }
+        }
+        let mut t0 = PROFILE_T0.lock();
+        if t0.is_none() { *t0 = Some(std::time::Instant::now()); }
+        eprintln!("PROFILE {} {} {} t={:?}", phase, rss, hwm, t0.unwrap().elapsed());
+    }
+}
+
+// Batch19 silent-abort diagnostic: allocation failure in the
+// Rattle runtime aborts/segfaults with no message (Komodo's
+// bob/sq big-file runs died silently under memory pressure).
+// A watchdog thread polls own RSS + system MemAvailable and
+// exits loudly (stderr + exit 2) before the allocator dies:
+//   - SLA_MEM_LIMIT_MB=<n>: fire when RSS exceeds n MiB
+//     (explicit cap for CI / reproduction);
+//   - default: fire when MemAvailable < 64MiB while own
+//     RSS > 256MiB (imminent OOM on this machine, whatever
+//     its size; small compiles on a loaded box never fire).
+// SLA_MEM_LIMIT_MB=0 disables the watchdog.
+fn proc_kb(path: &str, key: &str) -> Option<i64> {
+    let text = std::fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        if line.starts_with(key) {
+            let rest = line[key.len()..].trim();
+            let num = rest.split_whitespace().next()?;
+            return num.parse::<i64>().ok();
+        }
+    }
+    None
+}
+
+pub fn install_mem_watchdog() {
+    let limit_mb: i64 = std::env::var("SLA_MEM_LIMIT_MB")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(-1);
+    if limit_mb == 0 {
+        return;
+    }
+    let _ = std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let rss_kb = match proc_kb("/proc/self/status", "VmRSS:") {
+            Some(v) => v,
+            None => continue,
+        };
+        let fire = if limit_mb > 0 {
+            rss_kb > limit_mb * 1024
+        } else {
+            rss_kb > 256 * 1024
+                && matches!(proc_kb("/proc/meminfo", "MemAvailable:"), Some(a) if a < 64 * 1024)
+        };
+        if fire {
+            eprintln!(
+                "rattle-sla: out of memory (RSS {}MiB{}); aborting loudly instead of dying silently -- reduce input size or raise SLA_MEM_LIMIT_MB / available RAM",
+                rss_kb / 1024,
+                if limit_mb > 0 {
+                    format!(", limit {}MiB", limit_mb)
+                } else {
+                    ", system MemAvailable exhausted".to_string()
+                }
+            );
+            std::process::exit(2);
+        }
+    });
+}

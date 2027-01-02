@@ -120,7 +120,10 @@ pub fn compile_to_sa(
                 )
             }
         };
-        crate::sla_lower::lower_program(prog)
+        sla_error::profile("after_expand");
+        let r = crate::sla_lower::lower_program(prog);
+        sla_error::profile("after_lower");
+        r
     };
     // Layer 2b step 16 wiring, behind SLA_DEFCACHE (default
     // on; SLA_DEFCACHE=0/false/off restores the old path

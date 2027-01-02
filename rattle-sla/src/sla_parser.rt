@@ -10783,27 +10783,53 @@ pub fn mr_make(kind: sla_lexer::Kind, lexeme: String, span: sla_error::Span) -> 
 
 /* Split a balanced group: [toks] starts with an open delimiter;
    returns (inner tokens, tokens after the matching close). */
-pub fn mr_split_group(toks: Vec<sla_lexer::Token>) -> Option<(Vec<sla_lexer::Token>, Vec<sla_lexer::Token>)> {   
-  match (toks).as_slice() {
-[open_tok, rest @ ..] if (mr_is_open(open_tok.kind.clone())) => { let open_tok = open_tok.clone(); let rest = rest.to_vec(); 
-      fn go(stack: Vec<sla_lexer::Kind>, acc: Vec<sla_lexer::Token>, __arg: Vec<sla_lexer::Token>) -> Option<(Vec<sla_lexer::Token>, Vec<sla_lexer::Token>)> { match (__arg).as_slice() {
-[] => { None },
-[t, rest @ ..] if (mr_is_open(t.kind.clone())) => { let t = t.clone(); let rest = rest.to_vec(); 
-            go(cons(mr_close_kind(t.kind.clone()), stack.clone()), cons(t.clone(), acc.clone()), rest.clone()) },
-[t, rest @ ..] if (mr_is_close(t.kind.clone())) => { let t = t.clone(); let rest = rest.to_vec(); 
-            (match (stack).as_slice() {
-[expected] if (t.kind == (expected.clone())) => { let expected = expected.clone(); 
-                 Some((ocaml_list::rev(acc.clone()), rest.clone())) },
-[expected, stack_prime @ ..] if (t.kind == (expected.clone())) => { let expected = expected.clone(); let stack_prime = stack_prime.to_vec(); 
-                 go(stack_prime.clone(), cons(t.clone(), acc.clone()), rest.clone()) },
-_ => { None },
-}) },
-[t, rest @ ..] => { let t = t.clone(); let rest = rest.to_vec();  go(stack.clone(), cons(t.clone(), acc.clone()), rest.clone()) },
-} }
-      
-      go( vec![ mr_close_kind( open_tok.kind) ] , Vec::new() , rest) },
-_ => { None },
+pub fn mr_split_group_at(
+    toks: &[sla_lexer::Token],
+    start: usize,
+) -> Option<(Vec<sla_lexer::Token>, usize)> {
+    // Batch19: index-based form of mr_split_group.  The transcribed
+    // recursive form cloned the remaining token Vec and the
+    // accumulator at every token (rest.to_vec() + cons(t, acc.clone())),
+    // which is O(n^2) deep token clones for one group; on a
+    // 100-function file that was the compile peak (783MiB HWM).
+    // Semantics identical: stack of expected closes, inner tokens
+    // in order, None on mismatch/unbalanced.
+    if start >= toks.len() || !mr_is_open(toks[start].kind.clone()) {
+        return None;
+    }
+    let mut stack: Vec<sla_lexer::Kind> =
+        vec![mr_close_kind(toks[start].kind.clone())];
+    let mut acc: Vec<sla_lexer::Token> = Vec::new();
+    let mut j = start + 1;
+    while j < toks.len() {
+        let t = &toks[j];
+        if mr_is_open(t.kind.clone()) {
+            stack.push(mr_close_kind(t.kind.clone()));
+            acc.push(t.clone());
+        } else if mr_is_close(t.kind.clone()) {
+            match stack.last() {
+                Some(expected) if t.kind == *expected => {
+                    if stack.len() == 1 {
+                        return Some((acc, j + 1));
+                    }
+                    stack.pop();
+                    acc.push(t.clone());
+                }
+                _ => return None,
+            }
+        } else {
+            acc.push(t.clone());
+        }
+        j += 1;
+    }
+    None
 }
+
+pub fn mr_split_group(toks: Vec<sla_lexer::Token>) -> Option<(Vec<sla_lexer::Token>, Vec<sla_lexer::Token>)> {
+    match mr_split_group_at(&toks, 0) {
+        Some((inner, end)) => Some((inner, toks[end..].to_vec())),
+        None => None,
+    }
 }
 
 pub fn mr_vars(elems: Vec<MrElem>) -> Vec<String> {   
@@ -11716,97 +11742,121 @@ _ => {
 }
 }
 
-pub fn mr_expand_tokens(toks: Vec<sla_lexer::Token>) -> Vec<sla_lexer::Token> {   
-  fn has_trigger(__arg: Vec<sla_lexer::Token>) -> bool { match __arg.as_slice() {
-[t1, t2, __rest @ ..] if (match t1.kind.clone() { sla_lexer::Kind::Ident(_) => true, _ => false }) && t2.kind.clone() == Symbol(Bang) => { true },
-[_, rest @ ..] => { has_trigger(rest.to_vec()) },
-[] => { false },
-} }
-  
-  if ! (has_trigger(toks.clone())) { toks
-  } else {
-    let mut table: std::collections::HashMap<String, Vec<MrArm>> = std::collections::HashMap::with_capacity(16 as usize);
-    fn scan(table: &mut std::collections::HashMap<String, Vec<MrArm>>, depth: i64, toks: Vec<sla_lexer::Token>, acc_rev: Vec<sla_lexer::Token>) -> Vec<sla_lexer::Token> {
-      match toks.as_slice() {
-       [] => { ocaml_list::rev(acc_rev.clone()) },
-       [t0, t1, t2, t3, rest @ ..]
-         if t0.kind.clone() == Symbol(Hash) && t1.kind.clone() == Symbol(L_bracket)
-           && (match t2.kind.clone() { sla_lexer::Kind::Ident(n) => n == "macro_export" || n == "macro_use", _ => false })
-           && t3.kind.clone() == Symbol(R_bracket)
-           && (match rest {
-                [r0, __r @ ..] => (match r0.kind.clone() { sla_lexer::Kind::Ident(n) => n == "macro_rules", _ => false }),
-                _ => false,
-              } || match rest {
-                [r0, __r @ ..] => r0.kind.clone() == Keyword("mod".to_string()),
-                _ => false,
-              } || match rest {
-                [r0, r1, __r @ ..] => r0.kind.clone() == Keyword("pub".to_string()) && r1.kind.clone() == Keyword("mod".to_string()),
-                _ => false,
-              }) => {
-          scan(table, depth, rest.to_vec(), acc_rev.clone()) },
-       [t1, t2, t3, rest @ ..]
-         if (match t1.kind.clone() { sla_lexer::Kind::Ident(n) => n == "macro_rules", _ => false })
-           && t2.kind.clone() == Symbol(Bang)
-           && (match t3.kind.clone() { sla_lexer::Kind::Ident(_) => true, _ => false }) => {
-          let mname = match t3.kind.clone() { sla_lexer::Kind::Ident(n) => n.clone(), _ => "".to_string() };
-          let rest = rest.to_vec();
-          match rest.as_slice() {
-           [open_tok, __r @ ..] if mr_is_open(open_tok.kind.clone()) => {
-               match mr_split_group(rest.clone()) {
-                 Some((inner, after)) => {
-                    let arms = mr_parse_arms(mname.clone(), t1.span, inner.clone());
-                    table.insert(mname.clone(), arms);
-                    scan(table, depth, after.clone(), acc_rev.clone()) },
-                 None => {
-                    mr_err(t1.span, format!("macro_rules! {}: unbalanced definition delimiters", mname.clone())) },
-               } },
-           _ => {
-               mr_err(t1.span, format!("expected {{ (matcher) => {{body}}; ... }} after macro_rules! {}", mname.clone())) },
-          } },
-       [t1, t2, rest @ ..]
-         if (match t1.kind.clone() { sla_lexer::Kind::Ident(_) => true, _ => false })
-           && t2.kind.clone() == Symbol(Bang) => {
-          let mname = match t1.kind.clone() { sla_lexer::Kind::Ident(n) => n.clone(), _ => "".to_string() };
-          let rest = rest.to_vec();
-          match rest.as_slice() {
-           [open_tok, __r @ ..] if mr_is_open(open_tok.kind.clone())
-                  && (table.contains_key(&mname)
-                      || ocaml_list::mem(mname.clone(), mr_builtin_names.iter().map(|s: &&str| s.to_string()).collect::<Vec<String>>())
-                      || open_tok.kind.clone() != Symbol(L_brace)) => {
-               match mr_split_group(rest.clone()) {
-                 Some((inner, after)) => {
-                    if depth >= 64 {
-                      mr_err(t1.span, format!("macro_rules! {}: expansion depth limit (64) exceeded; recursive macro?", mname.clone())) };
-                    let expanded =
-                      match table.get(&mname).cloned() {
-                       Some(arms) => { mr_expand_invocation(mname.clone(), t1.span, arms.clone(), inner.clone()) },
-                       None => { mr_builtin_expand(mname.clone(), t1.span, inner.clone()) },
-                      };
-                    let expanded = scan(table, depth + 1, expanded.clone(), Vec::new());
-                    scan(table, depth, after.clone(), ocaml_list::rev_append(expanded.clone(), acc_rev.clone())) },
-                 None => {
-                    mr_err(t1.span, format!("macro invocation {}!: unbalanced delimiters", mname.clone())) },
-               } },
-           _ => { scan(table, depth, ocaml_list::tl(toks.clone()), cons(t1.clone(), acc_rev.clone())) },
-          } },
-       [t, rest @ ..] => { scan(table, depth, rest.to_vec(), cons(t.clone(), acc_rev.clone())) },
-      }
+pub fn mr_expand_tokens(toks: Vec<sla_lexer::Token>) -> Vec<sla_lexer::Token> {
+    // Batch19: index-based rewrite, semantics identical to the
+    // transcribed recursive scan.  The old form was the compile
+    // memory peak on ordinary files: has_trigger cloned the
+    // remaining token Vec at every step, and scan cloned both
+    // rest and acc per token (cons(t, acc.clone())), so
+    // any file containing an Ident! trigger (e.g. println!) paid
+    // O(n^2) deep token clones -- 100 small functions peaked at
+    // 783MiB and large files aborted silently under memory
+    // pressure.  This form clones each token O(1) times.
+    fn ident_name(t: &sla_lexer::Token) -> Option<&str> {
+        match &t.kind {
+            sla_lexer::Kind::Ident(n) => Some(n.as_str()),
+            _ => None,
+        }
     }
-    scan(&mut table, 0, toks.clone(), Vec::new()) }
+    fn is_bang(t: &sla_lexer::Token) -> bool {
+        t.kind == Symbol(Bang)
+    }
+    let has_trigger = toks
+        .windows(2)
+        .any(|w| ident_name(&w[0]).is_some() && is_bang(&w[1]));
+    if !has_trigger {
+        return toks;
+    }
+    let mut table: std::collections::HashMap<String, Vec<MrArm>> =
+        std::collections::HashMap::with_capacity(16 as usize);
+    fn scan(
+        table: &mut std::collections::HashMap<String, Vec<MrArm>>,
+        depth: i64,
+        toks: &[sla_lexer::Token],
+    ) -> Vec<sla_lexer::Token> {
+        let mut acc: Vec<sla_lexer::Token> = Vec::new();
+        let mut i = 0usize;
+        while i < toks.len() {
+            // #[macro_export|macro_use] before macro_rules/mod/pub mod: drop attr.
+            if i + 4 <= toks.len()
+                && toks[i].kind == Symbol(Hash)
+                && toks[i + 1].kind == Symbol(L_bracket)
+                && matches!(ident_name(&toks[i + 2]), Some("macro_export") | Some("macro_use"))
+                && toks[i + 3].kind == Symbol(R_bracket)
+                && (matches!(toks.get(i + 4).and_then(ident_name), Some("macro_rules"))
+                    || matches!(toks.get(i + 4).map(|t| &t.kind), Some(Keyword(k)) if k == "mod")
+                    || (matches!(toks.get(i + 4).map(|t| &t.kind), Some(Keyword(k)) if k == "pub")
+                        && matches!(toks.get(i + 5).map(|t| &t.kind), Some(Keyword(k)) if k == "mod")))
+            {
+                i += 4;
+                continue;
+            }
+            // macro_rules! name <group>: register, emit nothing.
+            if i + 3 <= toks.len()
+                && ident_name(&toks[i]) == Some("macro_rules")
+                && is_bang(&toks[i + 1])
+                && ident_name(&toks[i + 2]).is_some()
+            {
+                let mname = ident_name(&toks[i + 2]).unwrap().to_string();
+                if i + 3 < toks.len() && mr_is_open(toks[i + 3].kind.clone()) {
+                    match mr_split_group_at(toks, i + 3) {
+                        Some((inner, end)) => {
+                            let arms = mr_parse_arms(mname.clone(), toks[i].span, inner);
+                            table.insert(mname, arms);
+                            i = end;
+                            continue;
+                        }
+                        None => {
+                            mr_err(toks[i].span, format!("macro_rules! {}: unbalanced definition delimiters", mname));
+                        }
+                    }
+                } else {
+                    mr_err(toks[i].span, format!("expected {{ (matcher) => {{body}}; ... }} after macro_rules! {}", mname));
+                }
+            }
+            // name! <group>: expand when known/builtin or non-brace group.
+            if i + 2 <= toks.len()
+                && ident_name(&toks[i]).is_some()
+                && is_bang(&toks[i + 1])
+            {
+                let mname = ident_name(&toks[i]).unwrap().to_string();
+                if i + 2 < toks.len()
+                    && mr_is_open(toks[i + 2].kind.clone())
+                    && (table.contains_key(&mname)
+                        || mr_builtin_names.contains(&mname.as_str())
+                        || toks[i + 2].kind != Symbol(L_brace))
+                {
+                    match mr_split_group_at(toks, i + 2) {
+                        Some((inner, end)) => {
+                            if depth >= 64 {
+                                mr_err(toks[i].span, format!("macro_rules! {}: expansion depth limit (64) exceeded; recursive macro?", mname));
+                            }
+                            let expanded = match table.get(&mname).cloned() {
+                                Some(arms) => mr_expand_invocation(mname.clone(), toks[i].span, arms, inner),
+                                None => mr_builtin_expand(mname.clone(), toks[i].span, inner),
+                            };
+                            let expanded = scan(table, depth + 1, &expanded);
+                            acc.extend(expanded);
+                            i = end;
+                            continue;
+                        }
+                        None => {
+                            mr_err(toks[i].span, format!("macro invocation {}!: unbalanced delimiters", mname));
+                        }
+                    }
+                }
+                acc.push(toks[i].clone());
+                i += 1;
+                continue;
+            }
+            acc.push(toks[i].clone());
+            i += 1;
+        }
+        acc
+    }
+    scan(&mut table, 0, &toks)
 }
 
-
-/* Slabob R6 const-eval prescan: extract the top-level
-   [const fn] and [const] declaration token slices of a file
-   so they can be parsed in isolation and registered in the
-   const-eval environment before the file itself parses
-   (a [t!] expansion in [cli] evaluates [text::squeeze],
-   whose body lives in another module; a same-file [const]
-   may also be used above its declaration).  Only brace
-   depth zero is scanned: associated consts and inline-module
-   items keep their existing routes.  A slice that fails to
-   parse in isolation is skipped -- the real parse of the
-   file still reports its own error at the real site. */
 pub static const_prescan_depth: std::sync::Mutex<i64> = std::sync::Mutex::new(    0);
 
 pub fn extract_const_items(toks: Vec<sla_lexer::Token>) -> Vec<Vec<sla_lexer::Token>> {     
@@ -11999,6 +12049,7 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
             , macro_seed)
           , toks)))))
   ;
+  crate::sla_error::profile("parse_after_mr_expand");
   let (own_structs, own_enums, own_generic_fns, own_variants) =
     if seed_complete { (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     } else { scan_type_surface_array(toks.clone()) }
@@ -12198,7 +12249,9 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
       }
     }
   }
+  crate::sla_error::profile("parse_before_const_lens");
   scan_const_lens(&mut st, &toks);
+  crate::sla_error::profile("parse_after_const_lens");
   /* Slabob R6 const-eval prescan (rattle mode only): register
      this file's own const fns/consts first (bare names win),
      then merge the whole-program seed from [Sla_rattle_mod]
@@ -12216,11 +12269,16 @@ pub fn parse_program(seed: Option<TypeSurface>, const_seed: Option<sla_const_eva
      None => { () },
 }
   } };
-  let decls = std::cell::RefCell::new( Vec::new()) ;
+  // Batch19: extend in order; the transcribed rev_append(acc.clone())
+  // deep-cloned every accumulated decl per new decl (O(n^2) AST
+  // clones, 664ms of 1.13s on 1000 functions).  Order identical:
+  // rev(rev_append(d1, rev_append(d2, ...))) == d1 ++ d2 ++ ...
+  let mut decls: Vec<Decl> = Vec::new();
+  crate::sla_error::profile("parse_before_decls");
   while kind(&st) != Eof {
-    { let __rs_v = ocaml_list::rev_append(parse_decl(&mut st), decls.borrow().clone())
-  ; *decls.borrow_mut() = __rs_v; }};
-  let decls = ocaml_list::rev( decls.borrow().clone()) ;
+    decls.extend(parse_decl(&mut st));
+  }
+  crate::sla_error::profile("parse_after_decls");
   let decls =
     if st.rattle_compat { {
       /* Slabob R6: a const-generic const fn ([first<const N>])
