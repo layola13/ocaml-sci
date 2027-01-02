@@ -122,9 +122,10 @@ pub fn softbox(root: i32, x: f64, y: f64, z: f64, r: f64, g: f64, b: f64) -> i32
     unsafe { pc_setLocalEulerAngles(light, 90.0, 0.0, 0.0); }
     unsafe { pc_setLocalScale(light, 0.5, 1.0, 2.0); }
     unsafe { pc_addChild(box_e, light); }
-    let glow: i32 = shape(box_e, 2, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 1.0, 2.0);
+    let glow: i32 = shape(box_e, 2, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.4, 1.0, 0.9);
     unsafe { pc_set3(glow, 2, r, g, b); }
     unsafe { pc_set(glow, 7, 1.2); }
+    unsafe { pc_set(glow, 10, 0.0); }
     unsafe { pc_setLocalEulerAngles(glow, 0.0 - 90.0, 0.0, 0.0); }
     return 0;
 }
