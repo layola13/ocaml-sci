@@ -661,7 +661,7 @@ use std::collections::HashMap;
             OpKind::Op_not => {
                 emit_value(ctx, f, out, a, TY_I64);
                 out.push(0x42); sleb(out, -1);
-                out.push(0x73);
+                out.push(0x85);
                 f.reg_unsigned.insert(String::from(dst),
                                       src_unsigned(f, a));
                 set_dst(f, out, dst, TY_I64);
