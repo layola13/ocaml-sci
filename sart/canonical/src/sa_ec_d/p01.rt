@@ -429,6 +429,68 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 9));",
         "sa_fs_metadata_uid" if n >= 1 =>
             "  return (uint64_t)(sa_cx_fs_meta_field((int64_t)(uintptr_t)sa_p0, 9));",
+        "sa_fs_chroot" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 5, 0));",
+        "sa_fs_copy_file" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_fs_two_path((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, 3));",
+        "sa_fs_create_dir" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 2, 511));",
+        "sa_fs_create_dir_mode" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 2, (int64_t)(uintptr_t)sa_p2));",
+        "sa_fs_dir_entry_file_name_len" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_dir_entry_field((int64_t)(uintptr_t)sa_p0, 0));",
+        "sa_fs_dir_entry_file_name_ptr" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_dir_entry_name_ptr((int64_t)(uintptr_t)sa_p0));",
+        "sa_fs_dir_entry_ino" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_dir_entry_field((int64_t)(uintptr_t)sa_p0, 2));",
+        "sa_fs_dir_entry_kind" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_dir_entry_field((int64_t)(uintptr_t)sa_p0, 1));",
+        "sa_fs_dir_entry_name_len" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_dir_entry_field((int64_t)(uintptr_t)sa_p0, 0));",
+        "sa_fs_dir_entry_name_ptr" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_dir_entry_name_ptr((int64_t)(uintptr_t)sa_p0));",
+        "sa_fs_hard_link" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_fs_two_path((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, 1));",
+        "sa_fs_make_dir" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 6, 511));",
+        "sa_fs_make_dir_mode" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 6, (int64_t)(uintptr_t)sa_p2));",
+        "sa_fs_mkdir_p" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 6, 511));",
+        "sa_fs_mkfifo" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 4, (int64_t)(uintptr_t)sa_p2));",
+        "sa_fs_remove_dir" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 1, 0));",
+        "sa_fs_remove_dir_all" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 7, 0));",
+        "sa_fs_remove_file" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 0, 0));",
+        "sa_fs_remove_path" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 7, 0));",
+        "sa_fs_rename" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_fs_two_path((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, 0));",
+        "sa_fs_set_permissions" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 3, (int64_t)(uintptr_t)sa_p2));",
+        "sa_fs_symlink" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_fs_two_path((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (int64_t)(uintptr_t)sa_p3, 2));",
+        "sa_std_fs_exists" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_exists((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 0, 0));",
+        "sa_std_fs_file_from_raw_fd" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_from_raw_fd((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_std_fs_len" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_fs_std_len((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2));",
+        "sa_std_fs_metadata" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_fs_std_metadata((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 0, (void *)(uintptr_t)sa_p2));",
+        "sa_std_fs_metadata_free" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_fs_meta_free((int64_t)(uintptr_t)sa_p0));",
+        "sa_std_fs_metadata_json" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_fs_std_metadata((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 1, (void *)(uintptr_t)sa_p2));",
+        "sa_std_fs_read_link" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_fs_read_link((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2));",
+        "sa_std_fs_remove" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_fs_path_op((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, 0, 0));",
+        "sa_std_fs_try_exists" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_fs_exists((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, 1));",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
@@ -1614,6 +1676,388 @@ static SA_UNUSED struct sa_fallible sa_cx_fs_meta_fallible(
     }
     return r;
   }
+}
+"#)
+}
+
+// ruili-sart fs1: fs first-batch helpers, ported
+// verbatim from OCaml emit_c generated C (head
+// b0c908d); adaptations registered in DESIGN.
+pub fn ec_helpers_ah() -> String {
+    String::from(r#"#if defined(__has_include)
+# if __has_include(<dirent.h>)
+#  include <dirent.h>
+#  define SA_CX_FS_HAVE_DIRENT 1
+# endif
+#endif
+typedef struct sa_cx_fs_intern_ent {
+  char *s;
+  uint64_t len;
+} sa_cx_fs_intern_ent;
+static sa_cx_fs_intern_ent *sa_cx_fs_interns SA_UNUSED;
+static uint64_t sa_cx_fs_interns_n SA_UNUSED;
+static SA_UNUSED void *sa_cx_fs_intern(const char *s, uint64_t len) {
+  uint64_t i;
+  char *copy;
+  for (i = 0; i < sa_cx_fs_interns_n; i++)
+    if (sa_cx_fs_interns[i].len == len
+        && (len == 0
+            || memcmp(sa_cx_fs_interns[i].s, s, (size_t)len) == 0)) {
+      return sa_cx_fs_interns[i].s;
+    }
+  copy = malloc(len ? (size_t)len : 1);
+  if (len) memcpy(copy, s, (size_t)len);
+  sa_cx_fs_interns = realloc(
+      sa_cx_fs_interns,
+      (sa_cx_fs_interns_n + 1) * sizeof(sa_cx_fs_intern_ent));
+  sa_cx_fs_interns[sa_cx_fs_interns_n].s = copy;
+  sa_cx_fs_interns[sa_cx_fs_interns_n].len = len;
+  sa_cx_fs_interns_n++;
+  return copy;
+}
+static SA_UNUSED int32_t sa_cx_fs_from_raw_fd(int64_t fdnum,
+                                              void *out) {
+  int64_t fd = sa_cx_i63(fdnum);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
+  if (fd < 0) return 1;
+  /* sf1: fd past INT_MAX is EBADF-shaped in interp;
+     store -1 instead of truncating onto a live fd */
+  sa_cx_slot64(out, sa_cx_fs_add(
+      fd > 2147483647LL ? -1 : (int)fd, ""));
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fs_std_len(void *p, int64_t plen,
+                                          void *out) {
+  int32_t perr;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+  struct stat st;
+  if (!path) return perr;
+  if (stat(path, &st) != 0) {
+    int32_t rc = sa_cx_fs_err();
+    free(path);
+    return rc;
+  }
+  free(path);
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)(int64_t)st.st_size);
+  return 0;
+}
+typedef struct sa_cx_fs_dir_item {
+  char *name;
+  uint64_t len;
+  int64_t kind;
+  uint64_t ino;
+} sa_cx_fs_dir_item;
+typedef struct sa_cx_fs_dir_ent {
+  uint64_t h;
+  sa_cx_fs_dir_item *items;
+  uint64_t n;
+} sa_cx_fs_dir_ent;
+static sa_cx_fs_dir_ent *sa_cx_fs_dirs SA_UNUSED;
+static uint64_t sa_cx_fs_dirs_n SA_UNUSED;
+static SA_UNUSED sa_cx_fs_dir_ent *sa_cx_fs_dir_find(int64_t h) {
+  uint64_t i;
+  int64_t hi = sa_cx_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_fs_dirs_n; i++)
+    if (sa_cx_fs_dirs[i].h == (uint64_t)hi)
+      return &sa_cx_fs_dirs[i];
+  return 0;
+}
+static SA_UNUSED void *sa_cx_fs_dir_entry_name_ptr(int64_t h) {
+  sa_cx_fs_dir_ent *e = sa_cx_fs_dir_find(h);
+  if (!e || e->n == 0) return 0;
+  return sa_cx_fs_intern(e->items[0].name, e->items[0].len);
+}
+static SA_UNUSED int64_t sa_cx_fs_dir_entry_field(int64_t h,
+                                                   int field) {
+  /* field 0 name_len, 1 kind, 2 ino (first entry) */
+  sa_cx_fs_dir_ent *e = sa_cx_fs_dir_find(h);
+  if (!e || e->n == 0) return 0;
+  if (field == 0) return (int64_t)e->items[0].len;
+  if (field == 1) return e->items[0].kind;
+  return (int64_t)e->items[0].ino;
+}
+static SA_UNUSED int sa_cx_fs_write_all(int fd, const void *p,
+                                        int64_t len) {
+  /* interpreter fs_write_all_fd: 1 on success, 0 on failure;
+     len <= 0 is the empty write */
+  const unsigned char *b = (const unsigned char *)p;
+  int64_t left = sa_cx_i63(len);
+  if (left <= 0) return 1;
+  if (!p || left > 1073741824LL) return 0;
+  /* sart: no sa_cx_stage staging (registered) */
+  while (left > 0) {
+    long n = (long)write(
+        fd, b, left > 1073741824LL ? 1073741824LL : left);
+    if (n <= 0) return 0;
+    b += n;
+    left -= n;
+  }
+  return 1;
+}
+static SA_UNUSED int32_t sa_cx_fs_mkdir_p(const char *path,
+                                          int64_t mode) {
+  /* interpreter fs_mkdir_p: split on '/', skip empty and
+     "." components, mkdir each prefix ignoring EEXIST */
+  uint64_t cap = strlen(path) + 2;
+  char *cur = malloc(cap);
+  uint64_t clen = 0;
+  const char *p = path;
+  if (path[0] == '/') { cur[0] = '/'; cur[1] = 0; clen = 1; }
+  else cur[0] = 0;
+  while (*p) {
+    const char *slash = strchr(p, '/');
+    uint64_t plen = slash ? (uint64_t)(slash - p) : strlen(p);
+    if (plen > 0 && !(plen == 1 && p[0] == '.')) {
+      if (clen > 0 && cur[clen - 1] != '/') cur[clen++] = '/';
+      memcpy(cur + clen, p, (size_t)plen);
+      clen += plen;
+      cur[clen] = 0;
+      if (mkdir(cur, (unsigned int)sa_cx_i63(mode)) != 0
+          && errno != EEXIST) {
+        int32_t rc = sa_cx_fs_err();
+        free(cur);
+        return rc;
+      }
+    }
+    if (!slash) break;
+    p = slash + 1;
+  }
+  free(cur);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fs_rm_tree(const char *path) {
+  /* interpreter rm_tree: lstat, recurse into real
+     directories only (symlinks are unlinked), rmdir */
+  struct stat st;
+  if (lstat(path, &st) != 0) return sa_cx_fs_err();
+  if ((st.st_mode & 0170000) != 0040000)
+    return unlink(path) != 0 ? sa_cx_fs_err() : 0;
+#if defined(SA_CX_FS_HAVE_DIRENT)
+  {
+    DIR *dh = opendir(path);
+    struct dirent *de;
+    if (!dh) return sa_cx_fs_err();
+    while ((de = readdir(dh)) != 0) {
+      uint64_t plen = strlen(path), nlen = strlen(de->d_name);
+      char *child;
+      int32_t rc;
+      if (strcmp(de->d_name, ".") == 0
+          || strcmp(de->d_name, "..") == 0)
+        continue;
+      child = malloc(plen + nlen + 2);
+      memcpy(child, path, (size_t)plen);
+      if (plen > 0 && path[plen - 1] != '/') child[plen++] = '/';
+      memcpy(child + plen, de->d_name, (size_t)nlen + 1);
+      rc = sa_cx_fs_rm_tree(child);
+      free(child);
+      if (rc != 0) { closedir(dh); return rc; }
+    }
+    closedir(dh);
+  }
+  return rmdir(path) != 0 ? sa_cx_fs_err() : 0;
+#else
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_fs_path_op(void *p, int64_t plen,
+                                          int op, int64_t mode) {
+  /* op 0 unlink, 1 rmdir, 2 mkdir, 3 chmod, 4 mkfifo,
+     5 chroot, 6 mkdir_p, 7 remove_tree */
+  int32_t perr, rc;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+  unsigned int m = (unsigned int)sa_cx_i63(mode);
+  if (!path) return perr;
+  switch (op) {
+    case 0:
+      rc = unlink(path) != 0 ? sa_cx_fs_err() : 0;
+      break;
+    case 1:
+      rc = rmdir(path) != 0 ? sa_cx_fs_err() : 0;
+      break;
+    case 2:
+      rc = mkdir(path, m) != 0 ? sa_cx_fs_err() : 0;
+      break;
+    case 3:
+      rc = chmod(path, m) != 0 ? sa_cx_fs_err() : 0;
+      break;
+#if defined(_WIN32)
+    case 4: case 5:
+      rc = 6;
+      break;
+#else
+    case 4:
+      rc = mkfifo(path, m) != 0 ? sa_cx_fs_err() : 0;
+      break;
+    case 5:
+      rc = chroot(path) != 0 ? sa_cx_fs_err() : 0;
+      break;
+#endif
+    case 6:
+      rc = sa_cx_fs_mkdir_p(path, mode);
+      break;
+    default:
+      rc = sa_cx_fs_rm_tree(path);
+      break;
+  }
+  free(path);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_fs_two_path(void *p1, int64_t l1,
+                                           void *p2, int64_t l2,
+                                           int op) {
+  /* op 0 rename, 1 hard link, 2 symlink, 3 copy_file.
+     mv1 (92142) precedence mirrors the interpreter: both
+     paths are materialized first (null/huge len fails 6 on
+     either side), only then does the Unix stub reject an
+     embedded NUL with 3; copy reads the source before the
+     destination NUL check, so a directory source fails 6
+     ahead of a NUL destination. */
+  int32_t perr, rc, aerr, berr;
+  char *a = sa_cx_fs_path(p1, l1, &aerr);
+  char *b = sa_cx_fs_path(p2, l2, &berr);
+  (void)perr;
+  if ((!a && aerr == 6) || (!b && berr == 6)) {
+    free(a); free(b); return 6;
+  }
+  if (op != 3 && ((!a && aerr == 3) || (!b && berr == 3))) {
+    free(a); free(b); return 3;
+  }
+  if (!a) { free(b); return aerr; }
+  if (op == 0) {
+    rc = rename(a, b) != 0 ? sa_cx_fs_err() : 0;
+#if defined(_WIN32)
+  } else if (op == 1 || op == 2) {
+    rc = 6;
+#else
+  } else if (op == 1) {
+    rc = link(a, b) != 0 ? sa_cx_fs_err() : 0;
+  } else if (op == 2) {
+    rc = symlink(a, b) != 0 ? sa_cx_fs_err() : 0;
+#endif
+  } else {
+    /* interpreter copy_file: read the whole source (cap
+       256MiB, silent truncation) before opening the
+       destination, so a missing source leaves it alone */
+    int ifd = open(a, O_RDONLY, 0);
+    char *buf = 0;
+    uint64_t len = 0, alloc = 0;
+    int ofd, ok;
+    if (ifd < 0) { rc = sa_cx_fs_err(); free(a); free(b); return rc; }
+    while (len < 268435456ULL) {
+      uint64_t want = 268435456ULL - len;
+      long n;
+      if (want > 8192) want = 8192;
+      if (len + want > alloc) {
+        alloc = alloc ? alloc * 2 : 8192;
+        if (alloc < len + want) alloc = len + want;
+        buf = realloc(buf, (size_t)alloc);
+      }
+      n = (long)read(ifd, buf + len, want);
+      if (n < 0) {
+        rc = sa_cx_fs_err();
+        close(ifd);
+        free(buf); free(a); free(b);
+        return rc;
+      }
+      if (n == 0) break;
+      len += (uint64_t)n;
+    }
+    close(ifd);
+    if (!b) { free(buf); free(a); return berr; }
+    ofd = open(b, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (ofd < 0) {
+      rc = sa_cx_fs_err();
+      free(buf); free(a); free(b);
+      return rc;
+    }
+    ok = sa_cx_fs_write_all(ofd, buf, (int64_t)len);
+    close(ofd);
+    free(buf);
+    rc = ok ? 0 : 6;
+  }
+  free(a);
+  free(b);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_fs_exists(void *p, int64_t plen,
+                                         void *out, int try_arm) {
+  /* exists: 0 present, 3 otherwise (every failure);
+     try_exists: always 0, out 1/0 */
+  int32_t perr;
+  char *path = sa_cx_fs_path(p, plen, &perr);
+  int ok = 0;
+  if (path) {
+    ok = access(path, F_OK) == 0;
+    free(path);
+  }
+  if (try_arm) {
+    if (!out) sa_cx_fs_loud_store();
+    sa_cx_slot64(out, ok ? 1 : 0);
+    return 0;
+  }
+  return ok ? 0 : 3;
+}
+static SA_UNUSED int32_t sa_cx_fs_read_link(void *p, int64_t plen,
+                                            void *out) {
+  int32_t perr;
+  char *path;
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
+  path = sa_cx_fs_path(p, plen, &perr);
+  if (!path) return perr;
+#if defined(_WIN32)
+  free(path);
+  return 6;
+#else
+  {
+    uint64_t cap = 256;
+    for (;;) {
+      char *buf = malloc((size_t)cap);
+      long n = (long)readlink(path, buf, (size_t)cap);
+      if (n < 0) {
+        int32_t rc = sa_cx_fs_err();
+        free(buf);
+        free(path);
+        return rc;
+      }
+      if ((uint64_t)n < cap) {
+        sa_cx_slot64(out, sa_fmt_new(buf, (uint64_t)n));
+        free(buf);
+        free(path);
+        return 0;
+      }
+      free(buf);
+      cap *= 2;
+    }
+  }
+#endif
+}
+static SA_UNUSED int32_t sa_cx_fs_std_metadata(void *p,
+                                               int64_t plen,
+                                               int kind,
+                                               void *out) {
+  /* sart adaptation: reuse ag meta_fallible (kind 0
+     registers into the cx2 table, kind 1 json handle);
+     out zeroed before the path is read */
+  struct sa_fallible r;
+  if (out) sa_cx_slot64(out, 0);
+  r = sa_cx_fs_meta_fallible(p, plen, 0, kind);
+  if (r.status) return (int32_t)r.status;
+  if (out) sa_cx_slot64(out, r.value);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_fs_meta_free(int64_t h) {
+  /* sart adaptation: handles live in the cx2 table */
+  uint64_t i;
+  int64_t hi = sa_cx_i63(h);
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx2_meta_n; i++)
+    if (sa_cx2_meta[i].h == (uint64_t)hi)
+      sa_cx2_meta[i].live = 0;
+  return 0;
 }
 "#)
 }
