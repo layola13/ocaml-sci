@@ -1121,8 +1121,7 @@ pub fn vec_infer_scan(ctx: &mut Ctx, fname: String, ret_ty: Ty, params: Vec<Para
 }
 
 // OCaml line 44836
-pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
-    ctx.str_moved.clear();
+pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {    ctx.str_moved.clear();
     ctx.str_literal.clear();
     ctx.place_moved.clear();
     ctx.raw_ptr_alloc_regs.clear();
@@ -1847,38 +1846,20 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                         Struct_ty(_) | Enum_ty(_) => {
                             if is_str_view_ty(ctx, f.fspan, p.pty.clone()) {
                                 ctx.str_durable.insert(p.pname.clone(), true);
-                                if p.pref && sla_error::is_rattle_compat() {
-                                    {
-                                        let mut r = fresh_reg(ctx);
-                                        emit(ctx, (format!("{} = ptr_add {}, 0", r, p.pname)));
-                                        ctx.borrow_regs.insert(r.clone(), ());
-                                        (p.pname.clone(), (r, p.pty.clone(), true))
-                                    }
-                                } else {
-                                    if p.pborrow || p.pref {
-                                        (p.pname.clone(), (p.pname.clone(), p.pty.clone(), true))
-                                    } else {
-                                        {
-                                            let __sz = aggregate_size(ctx, f.fspan, p.pty.clone());
-                                            let mut home = aggregate_alloc(ctx, __sz);
-                                            copy_aggregate(ctx, f.fspan, home.clone(), p.pname.clone(), p.pty.clone());
-                                            owned_homes().insert(home.clone(), ());
-                                            (p.pname.clone(), (home, p.pty.clone(), true))
-                                        }
-                                    }
-                                }
+                            }
+                            if p.pref && sla_error::is_rattle_compat() {
+                                let mut r = fresh_reg(ctx);
+                                emit(ctx, (format!("{} = ptr_add {}, 0", r, p.pname)));
+                                ctx.borrow_regs.insert(r.clone(), ());
+                                (p.pname.clone(), (r, p.pty.clone(), true))
+                            } else if p.pborrow || p.pref {
+                                (p.pname.clone(), (p.pname.clone(), p.pty.clone(), true))
                             } else {
-                                if p.pborrow || p.pref {
-                                    (p.pname.clone(), (p.pname.clone(), p.pty.clone(), true))
-                                } else {
-                                    {
-                                        let __sz = aggregate_size(ctx, f.fspan, p.pty.clone());
-                                            let mut home = aggregate_alloc(ctx, __sz);
-                                        copy_aggregate(ctx, f.fspan, home.clone(), p.pname.clone(), p.pty.clone());
-                                        owned_homes().insert(home.clone(), ());
-                                        (p.pname.clone(), (home, p.pty.clone(), true))
-                                    }
-                                }
+                                let __sz = aggregate_size(ctx, f.fspan, p.pty.clone());
+                                let mut home = aggregate_alloc(ctx, __sz);
+                                copy_aggregate(ctx, f.fspan, home.clone(), p.pname.clone(), p.pty.clone());
+                                owned_homes().insert(home.clone(), ());
+                                (p.pname.clone(), (home, p.pty.clone(), true))
                             }
                         }
                         /* Str view parameter: the {ptr,len} copy views
@@ -1983,7 +1964,7 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                 for (__k, __v) in ctx.readonly_vec_params.iter() { ((|n, ()| {
                     ctx.str_durable.insert(n, true);
                 }))(__k.clone(), __v.clone()) };
-                (match (f.is_variadic, f.va_name.clone()) {
+ (match (f.is_variadic, f.va_name.clone()) {
                     /* Variadic definition (unit 21 S1c2): bind the VaList
        name to a cursor home over the hidden [__sla_va]
        buffer; [va_next_*] advances it.
@@ -1998,7 +1979,7 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                         ()
                     }
                 });
-                let ((body_stmts, body_tail)) = match f.body.tail {
+ let ((body_stmts, body_tail)) = match f.body.tail {
                     /* A trailing match/switch/if statement whose arms
        produce values is the function's return value in the
        referee (tests/test_unit_enum_match.sla pick_value);
@@ -2040,7 +2021,7 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                         }
                     }
                 };
-                let ((env_prime, diverged)) = lower_stmts_gen(Some(body_tail.clone()), None, ctx, &env, body_stmts, true);
+ let ((env_prime, diverged)) = lower_stmts_gen(None, None, ctx, &env, body_stmts, true);
                 if !diverged {
                     {
                         (match body_tail.clone() {
@@ -2164,6 +2145,7 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                                 let ((src, selem, fresh)) = lower_vec_value_mv(ctx, &env_prime, Some((*elem).clone()), &*t);
                                 if Vec_ty(Box::new(selem.clone())) != Vec_ty(elem.clone()) {
                                     err(t.espan, (format!("{}{}", "function tail has type ".to_string(), format!("{}{}", ((ty_name((Vec_ty(Box::new(selem.clone())))))), format!("{}{}", ", expected ".to_string(), ((ty_name(Vec_ty(elem.clone())))))))));
+                                }
                                     copy_or_move_vec(ctx, t.espan, (if local {
                                         "ret_local_vec".to_string()
                                     } else {
@@ -2171,10 +2153,9 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                                     }), out, src, (*elem).clone(), (fresh || local));
                                     if temp_drain_safe(&*t) {
                                         drain_temp_roots(ctx, roots_since);
+                                    }
                                         release_for_return(ctx, &env_prime, Some(*t));
                                         emit_terminator(ctx, "return".to_string())
-                                    }
-                                }
                             }
                             /* Match explicit return: a local/fresh Vec transfers its
              home, or releases the source after copying with moves off.
@@ -2219,10 +2200,10 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                                         prim_convert_copy(ctx, t.espan, out.clone(), src.clone(), (Array_ty(Box::new(selem.clone()), sn)), (Array_ty(elem.clone(), n)))
                                     } else {
                                         err(t.espan, (format!("{}{}", "function tail has type ".to_string(), format!("{}{}", ((ty_name((Array_ty(Box::new(selem.clone()), sn))))), format!("{}{}", ", expected ".to_string(), ((ty_name((Array_ty(elem.clone(), n))))))))));
-                                        release_for_return(ctx, &env_prime, Some(*t));
-                                        emit_terminator(ctx, "return".to_string())
                                     }
                                 }
+                                        release_for_return(ctx, &env_prime, Some(*t));
+                                        emit_terminator(ctx, "return".to_string())
                             }
                             (Some(t), Slice_ty(elem)) => {
                                 lower_slice_return(ctx, &env_prime, &*t, (*elem).clone())
@@ -2265,6 +2246,7 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                                 let ((opnd, ty)) = lower_expr(ctx, &env_prime, Some(ret.clone()), &*t);
                                 if ty != ret {
                                     err(t.espan, (format!("function tail has type {}, expected {}", (ty_name(ty.clone())), (ty_name(ret.clone())))));
+                                }
                                     let mut text = match t.edesc.clone() {
                                         Field(..) | Index(..) => {
                                             rc_clone_handle_from_load(ctx, kind, opnd.clone())
@@ -2275,16 +2257,15 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                                     };
                                     release_for_return(ctx, &env_prime, Some(*t));
                                     emit_terminator(ctx, (format!("return {}", text)))
-                                }
                             }
                             (Some(t), Box_ty(elem)) => {
                                 box_check_elem(t.espan, (*elem).clone());
                                 let ((opnd, ty)) = lower_expr(ctx, &env_prime, Some(Box_ty(elem.clone())), &*t);
                                 if ty.clone() != Box_ty(elem.clone()) {
                                     err(t.espan, (format!("{}{}", "function tail has type ".to_string(), format!("{}{}", ((ty_name(ty.clone()))), format!("{}{}", ", expected ".to_string(), ((ty_name((Box_ty(elem.clone()))))))))));
+                                }
                                     release_for_return(ctx, &env_prime, Some(*t));
                                     emit_terminator(ctx, (format!("{}{}", "return ".to_string(), ((operand_text(opnd.clone()))))))
-                                }
                             }
                             (Some(t), Prim(ret)) if ret != PrimType::Void => {
                                 let ((opnd, ty)) = lower_expr(ctx, &env_prime, Some(Prim(ret)), &*t);
@@ -2307,9 +2288,9 @@ pub fn lower_func_body(ctx: &mut Ctx, f: &FuncDecl) {
                             }
                         }
                     };
-                    ctx.va_cursors.clear();
-                    ctx.out.push('\n')
                 }
+                    ctx.va_cursors.clear();
+                    ctx.out.push('\n');
             }
     }
 }
@@ -4713,12 +4694,13 @@ pub fn lower_program(prog: Program) -> String {
                                         if ctx.need_fmt_f64 {
                                             head.push_str(&"@extern sa_fmt_f64_shortest_into(v: f64, out: ptr, cap: u64, \
        len: ptr) -> i32\n\n".to_string());
+                                        }
                                             for __x in ({ let mut __v = ctx.dyn_vt_entries.clone(); __v.reverse(); __v }).iter() { ((|helper| {
                                                 head.push_str(&(format!("@const __SLA_DYN_VT_{} = vtable {{ call = @{}, drop = @__sla_dyn_drop_{} }}\n", helper, helper, helper)))
                                             }))(__x.clone()) };
-                                        }
                                             if ctx.dyn_vt_entries != Vec::new() {
                                                 head.push('\n');
+                                            }
                                                 for __x in ({ let mut __v = ctx.need_math.clone(); __v.reverse(); __v }).iter() { ((|sym| {
                                                     if !(ctx.sigs.contains_key(&sym)) {
                                                         head.push_str(&(if sym == "sa_math_pow".to_string() || sym == "sa_math_atan2".to_string() {
@@ -4738,7 +4720,6 @@ pub fn lower_program(prog: Program) -> String {
                                                     }))(__k.clone(), __v.clone(), __acc));
                                                     head.push_str(&(format!("{}{}", "@const ".to_string(), format!("{}{}", (name), format!("{}{}", " = utf8:\"".to_string(), format!("{}{}", ((escape_utf8((format!("{}{}", content, "\u{0}".to_string()))))), "\"\n".to_string()))))))
                                                 }))(__x.clone()) };
-                                            }
                                                 if ctx.const_order != Vec::new() {
                                                     head.push('\n');
                                                 }

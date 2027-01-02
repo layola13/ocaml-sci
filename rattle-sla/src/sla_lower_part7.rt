@@ -709,16 +709,8 @@ pub fn lower_if(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr, cond: 
         let mut place_then = place_snapshot(ctx);
         if !(block_diverges(ctx, env, then_b)) {
             emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_end.clone()))));
+        }
             (match &else_b {
-                /* slabob bob-feed: write-backs registered inside a branch
-     ([&j] / [&t] branch tails, bob cli.rt inspect put!)
-     name branch-local slot homes that move into the result
-     slot at the join; draining them after the consuming
-     call loads moved/undefined branch registers
-     (UseAfterMove).  A shared-borrow slot write-back is a
-     no-op read of the seeded pair, so branch-created
-     write-backs are dropped at the join.
-*/
                 Some(eb) => {
                     moved_restore(ctx, moved_pre.clone());
                     place_restore(ctx, place_pre.clone());
@@ -729,9 +721,9 @@ pub fn lower_if(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr, cond: 
                     let mut place_else = place_snapshot(ctx);
                     if !(block_diverges(ctx, env, eb)) {
                         emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_end.clone()))));
+                    }
                         { let d1 = block_diverges(ctx, env, then_b); let d2 = block_diverges(ctx, env, eb); moved_merge(ctx, moved_pre.clone(), vec![(moved_then.clone(), d1), (moved_else.clone(), d2)]); }
                         { let d1 = block_diverges(ctx, env, then_b); let d2 = block_diverges(ctx, env, eb); place_merge(ctx, place_pre.clone(), vec![(place_then.clone(), d1), (place_else.clone(), d2)]); }
-                    }
                 }
                 None => {
                     { let d1 = block_diverges(ctx, env, then_b); moved_merge(ctx, moved_pre.clone(), vec![(moved_then.clone(), d1), (moved_pre.clone(), false)]); }
@@ -739,9 +731,6 @@ pub fn lower_if(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr, cond: 
                 }
             });
             let mut both_diverge = block_diverges(ctx, env, then_b) && (match &else_b {
-                /* The skip path reaches the join with the pre state, so
-          only pre-existing moves survive the merge.
-*/
                 Some(eb) => {
                     block_diverges(ctx, env, eb)
                 }
@@ -751,14 +740,10 @@ pub fn lower_if(ctx: &mut Ctx, env: &Env, expected: Option<Ty>, e: &Expr, cond: 
             });
             if both_diverge {
                 ctx.diverged = true;
-                result_operand(result)
             } else {
                 emit_label(ctx, l_end.clone());
-                result_operand(result)
             }
-        } else {
             result_operand(result)
-        }
 }
 
 // OCaml line 38505
@@ -6718,7 +6703,7 @@ pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
                         (match compound {
                             None => {
                                 (match (place_of_expr(&place), expr_root_name(&place)) {
-                                    (Some(target), __lv162) if fty != Prim(PrimType::Ptr) && place_of_expr(&value) != Some(target.clone()) && !(ctx.place_moved.contains_key(target.as_str())) && !(ctx.fn_params.contains_key(__lv162[0].as_str())) && !(ctx.ref_params.contains_key(__lv162[0].as_str())) && __lv162.len() == 1 => {
+                                    (Some(target), __lv162) if fty != Prim(PrimType::Ptr) && place_of_expr(&value) != Some(target.clone()) && !(ctx.place_moved.contains_key(target.as_str())) && __lv162.len() == 1 && !(ctx.fn_params.contains_key(__lv162[0].as_str())) && !(ctx.ref_params.contains_key(__lv162[0].as_str())) => {
                                         let root = &__lv162[0];
                                         release_at(ctx, addr.clone(), fty.clone())
                                     }
@@ -7196,7 +7181,7 @@ pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
             let mut carried = collect_carried(env, &b);
             let env = pin_carried_strings(ctx, &pin_env(env, carried.clone()), carried);
             let saved_packed = ctx.packed_mut_views.clone();
-            let ((_env_prime, _diverged)) = lower_scoped_stmts(None, ctx, &env, &b); { let env_prime = env.clone();
+            let ((env_prime, _diverged)) = lower_scoped_stmts(None, ctx, &env, &b); {
                 if !ctx.diverged {
                     release_owned_locals(ctx, &added_bindings(&env, &env_prime), Vec::new())
                 }
@@ -7235,7 +7220,7 @@ pub fn lower_stmt(ctx: &mut Ctx, env: &Env, s: &Stmt) -> (Env, bool) {
             let mut place_pre_loop = place_snapshot(ctx);
             loop_frame_push(ctx, env_prime.clone());
             let saved_packed = ctx.packed_mut_views.clone();
-            let ((_env_prime_prime, _diverged)) = lower_scoped_stmts(None, ctx, &env_prime, &body); { let env_prime_prime = env_prime.clone();
+            let ((env_prime_prime, _diverged)) = lower_scoped_stmts(None, ctx, &env_prime, &body); {
                 if !ctx.diverged {
                     release_loop_locals(ctx, &env_prime_prime)
                 }

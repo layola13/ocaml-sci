@@ -1706,9 +1706,9 @@ pub fn move_home(ctx: &mut Ctx, kind: String, dst: String, src: String, size: i6
                             move_helpers().insert(size, ());
                             { let mut __o = move_helper_order().clone(); __o.push(size); *move_helper_order() = __o }
                         };
+                    }
                         emit(ctx, (format!("{}{}", "call @__sla_move_".to_string(), format!("{}{}", ((size).clone()).to_string(), format!("{}{}", "(".to_string(), format!("{}{}", ((dst).clone()), format!("{}{}", ", ".to_string(), format!("{}{}", ((src).clone()), ")".to_string()))))))))
                     }
-                }
             } else {
                 copy_bytes(ctx, (dst).clone(), (src).clone(), size)
             }
@@ -2171,14 +2171,11 @@ pub fn dc_is_heavy(ctx: &mut Ctx, span: Span, __arg: Ty) -> bool {
 }
 
 // OCaml line 20448
-pub fn emit_copy_call(ctx: &mut Ctx, name: String, ty: Ty, dst: String, src: String) {
-    if !(ctx.copy_helpers.contains_key(&name)) {
+pub fn emit_copy_call(ctx: &mut Ctx, name: String, ty: Ty, dst: String, src: String) {    if !(ctx.copy_helpers.contains_key(&name)) {
         {
-            ctx.copy_helpers.insert((name).clone(), (ty).clone());
-            ctx.copy_helper_order = [(ctx.copy_helper_order).clone(), (vec![(name).clone()]).clone()].concat()
-        };
-        emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", (((deepcopy_helper_name((((name).clone()).clone()).clone())).clone())), format!("{}{}", "(".to_string(), format!("{}{}", ((dst).clone()), format!("{}{}", ", ".to_string(), format!("{}{}", ((src).clone()), ")".to_string()))))))))
+ ctx.copy_helpers.insert((name).clone(), (ty).clone());            ctx.copy_helper_order = [(ctx.copy_helper_order).clone(), (vec![(name).clone()]).clone()].concat();        };
     }
+    emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", (((deepcopy_helper_name((((name).clone()).clone()).clone())).clone())), format!("{}{}", "(".to_string(), format!("{}{}", ((dst).clone()), format!("{}{}", ", ".to_string(), format!("{}{}", ((src).clone()), ")".to_string()))))))))
 }
 
 // OCaml line 20456
@@ -2217,8 +2214,7 @@ pub fn copy_aggregate(ctx: &mut Ctx, span: Span, dst: String, src: String, ty: T
 }
 
 // OCaml line 20491
-pub fn outline_or_inline<R: FnMut(&mut Ctx) -> () + Drop, F: FnMut(&mut Ctx) -> () + Drop>(ctx: &mut Ctx, mut register: R, call: String, mut f: F) {
-    if ctx.diverged {
+pub fn outline_or_inline<R: FnMut(&mut Ctx) -> () + Drop, F: FnMut(&mut Ctx) -> () + Drop>(ctx: &mut Ctx, mut register: R, call: String, mut f: F) {    if ctx.diverged {
         f(ctx)
     } else {
         {
@@ -2264,8 +2260,7 @@ pub fn with_mark<F: FnMut(&mut Ctx) -> () + Drop>(ctx: &mut Ctx, kind: String, t
 }
 
 // OCaml line 20522
-pub fn copy_aggregate_raw(ctx: &mut Ctx, span: Span, dst: String, src: String, ty: Ty) {
-    let mut name_opt = match ty.clone() {
+pub fn copy_aggregate_raw(ctx: &mut Ctx, span: Span, dst: String, src: String, ty: Ty) {    let mut name_opt = match ty.clone() {
         /* Emit [f]'s inline expansion; when it reaches
    [copy_outline_min] SA lines, roll the buffer (and the Vec
    root registrations the expansion made) back and emit [call]
@@ -2415,8 +2410,7 @@ pub fn clone_heap_slot(ctx: &mut Ctx, span: Span, what: String, dst_addr: String
 }
 
 // OCaml line 20636
-pub fn deep_fixup(ctx: &mut Ctx, span: Span, dst: String, src: String, ty: Ty) {
-    (match ty.clone() {
+pub fn deep_fixup(ctx: &mut Ctx, span: Span, dst: String, src: String, ty: Ty) {    (match ty.clone() {
         /* Replace the Box/RefCell alias slot at [dst_addr] (landed
    by a byte copy) with a fresh deep-cloned block, so the
    destination aggregate owns its block independently of the

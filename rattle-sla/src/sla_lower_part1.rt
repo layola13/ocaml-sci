@@ -1055,11 +1055,11 @@ pub fn count_lines_from(buf: &String, start: i64) -> i64 {
                 let mut is_comment = j + 2 < len && buf.as_bytes()[j as usize] as char == ' ' && buf.as_bytes()[(j + 1) as usize] as char == '/' && buf.as_bytes()[(j + 2) as usize] as char == '/';
                 if !is_comment {
                     *n += 1;
-                    *line_start = *pos + 1
                 }
+                *line_start = *pos + 1
             };
-            *pos += 1
         }
+        *pos += 1
     };
     *n
 }

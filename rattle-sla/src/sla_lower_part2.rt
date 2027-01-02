@@ -3716,8 +3716,8 @@ pub fn release_at_raw(ctx: &mut Ctx, addr: String, ty: Ty) {
                     ctx.release_helpers.insert(name.clone(), ty.clone());
                     ctx.release_helper_order.push(name.clone())
                 };
-                emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", ((release_helper_name("__sla_release_".to_string(), name.clone()))), format!("{}{}", "(".to_string(), format!("{}{}", (addr.clone()), ")".to_string()))))))
             }
+                emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", ((release_helper_name("__sla_release_".to_string(), name.clone()))), format!("{}{}", "(".to_string(), format!("{}{}", (addr.clone()), ")".to_string()))))))
         }
         /* Recursive enum (payload Vec<self>/struct cycle):
          delegate to the generated helper, like structs.
@@ -3801,8 +3801,8 @@ pub fn release_at_raw(ctx: &mut Ctx, addr: String, ty: Ty) {
                             ctx.release_helpers.insert(name.clone(), ty.clone());
                             ctx.release_helper_order.push(name.clone())
                         };
-                        emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", ((release_helper_name("__sla_release_".to_string(), name.clone()))), format!("{}{}", "(".to_string(), format!("{}{}", (addr.clone()), ")".to_string()))))))
                     }
+                        emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", ((release_helper_name("__sla_release_".to_string(), name.clone()))), format!("{}{}", "(".to_string(), format!("{}{}", (addr.clone()), ")".to_string()))))))
                 }
             } else {
                 {
@@ -3855,8 +3855,8 @@ pub fn release_at_raw(ctx: &mut Ctx, addr: String, ty: Ty) {
                         release_elems_loop(ctx, buf.clone(), len.clone(), (*elem).clone())
                     }
                 };
-                vec_release_current_root(ctx, addr.clone(), buf.clone(), None)
             }
+            vec_release_current_root(ctx, addr.clone(), buf.clone(), None)
         }
         /* seg80 frontend cleanup (muse 69251): an element
          with no releasable interior needs no per-element
@@ -4053,8 +4053,8 @@ pub fn release_dup_at_raw(ctx: &mut Ctx, addr: String, ty: Ty) {
                     ctx.reldup_helpers.insert(name.clone(), ty.clone());
                     ctx.reldup_helper_order.push(name.clone())
                 };
-                emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", ((release_helper_name("__sla_reldup_".to_string(), name.clone()))), format!("{}{}", "(".to_string(), format!("{}{}", (addr.clone()), ")".to_string()))))))
             }
+                emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", ((release_helper_name("__sla_reldup_".to_string(), name.clone()))), format!("{}{}", "(".to_string(), format!("{}{}", (addr.clone()), ")".to_string()))))))
         }
         Enum_ty(name) if has_dup_releasable_interior(ctx, ty.clone()) => {
             let mut el = enum_layout(ctx, sla_error::dummy_span(), name.clone());
@@ -4132,8 +4132,8 @@ pub fn release_dup_at_raw(ctx: &mut Ctx, addr: String, ty: Ty) {
                     emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_cond.clone()))));
                     emit_label(ctx, l_end.clone())
                 };
-                vec_release_current_root(ctx, addr.clone(), buf.clone(), None)
             }
+            vec_release_current_root(ctx, addr.clone(), buf.clone(), None)
         }
         /* Same seg80 cleanup as [release_at]: skip the loop
          when no element interior is duplicated-owned, and
@@ -4152,8 +4152,8 @@ pub fn release_dup_at_raw(ctx: &mut Ctx, addr: String, ty: Ty) {
                             ctx.reldup_helpers.insert(name.clone(), ty.clone());
                             ctx.reldup_helper_order.push(name.clone())
                         };
-                        emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", ((release_helper_name("__sla_reldup_".to_string(), name.clone()))), format!("{}{}", "(".to_string(), format!("{}{}", (addr.clone()), ")".to_string()))))))
                     }
+                        emit(ctx, (format!("{}{}", "call @".to_string(), format!("{}{}", ((release_helper_name("__sla_reldup_".to_string(), name.clone()))), format!("{}{}", "(".to_string(), format!("{}{}", (addr.clone()), ")".to_string()))))))
                 }
             } else {
                 {

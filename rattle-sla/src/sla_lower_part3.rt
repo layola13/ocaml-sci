@@ -5949,25 +5949,23 @@ pub fn vec_push(ctx: &mut Ctx, env: &Env, e: &Expr, home: String, elem: Ty, arg:
                                 emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_gcond.clone()))));
                                 emit_label(ctx, l_gend.clone())
                             };
-                            if known {
-                                vec_release_current_root(ctx, home.clone(), oldbuf.clone(), (Some(root.clone())))
-                            } else {
-                                {
-                                    let mut fr = fresh_reg(ctx);
-                                    emit(ctx, (format!("{}{}", (fr), format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", (oldbuf.clone()), ", 0".to_string())))));
-                                    ctx.need_mem_free_extern = true;
-                                    emit(ctx, (format!("{}{}", "call @sa_mem_free(".to_string(), format!("{}{}", (fr), ")".to_string()))));
-                                    emit(ctx, (format!("{}{}", "!".to_string(), (fr))));
-                                    emit(ctx, (format!("{}{}", "!".to_string(), (oldbuf.clone()))))
-                                };
-                                emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (home.clone()), format!("{}{}", "+0, ".to_string(), format!("{}{}", (root.clone()), " as ptr".to_string()))))));
-                                emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (home.clone()), format!("{}{}", "+16, ".to_string(), format!("{}{}", (newcap), " as u64".to_string()))))));
-                                vec_store_root_idx(ctx, home.clone(), idx);
-                                emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_store))))
-                            }
                         }
                     }
                 }
+                if known {
+                    vec_release_current_root(ctx, home.clone(), oldbuf.clone(), (Some(root.clone())))
+                } else {
+                    let mut fr = fresh_reg(ctx);
+                    emit(ctx, (format!("{}{}", (fr), format!("{}{}", " = ptr_add ".to_string(), format!("{}{}", (oldbuf.clone()), ", 0".to_string())))));
+                    ctx.need_mem_free_extern = true;
+                    emit(ctx, (format!("{}{}", "call @sa_mem_free(".to_string(), format!("{}{}", (fr), ")".to_string()))));
+                    emit(ctx, (format!("{}{}", "!".to_string(), (fr))));
+                    emit(ctx, (format!("{}{}", "!".to_string(), (oldbuf.clone()))))
+                }
+                emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (home.clone()), format!("{}{}", "+0, ".to_string(), format!("{}{}", (root.clone()), " as ptr".to_string()))))));
+                emit(ctx, (format!("{}{}", "store ".to_string(), format!("{}{}", (home.clone()), format!("{}{}", "+16, ".to_string(), format!("{}{}", (newcap), " as u64".to_string()))))));
+                vec_store_root_idx(ctx, home.clone(), idx);
+                emit_terminator(ctx, (format!("{}{}", "jmp ".to_string(), (l_store))))
             };
             let mut l_grow_a = fresh_label(ctx, "VPUSH_GROWA".to_string());
             let mut root_b = fresh_reg(ctx);
