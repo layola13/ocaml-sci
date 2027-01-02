@@ -4480,9 +4480,19 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
     } else {
         deduped
     };
-    if ej_qa_default_enabled() {
-        Ok(ej_qa_default(&pooled))
+    let qaed = if ej_qa_default_enabled() {
+        ej_qa_default(&pooled)
     } else {
-        Ok(pooled)
+        pooled
+    };
+    let letped = if ej_let_params_enabled() {
+        ej_let_params(&qaed, &main_js)
+    } else {
+        qaed
+    };
+    if ej_semi_brace_enabled() {
+        Ok(ej_semi_brace(&letped))
+    } else {
+        Ok(letped)
     }
 }
