@@ -38,6 +38,32 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       throw new Error("sa-wasm: " + what + " bad fd: " + fd);
     return kind;
   };
+  // family-npm-handle: per-instance JS handle table
+  // (ee/userinfo/hash/buffer/callback), next from 1
+  // (OCaml glue shape). Bad/wrong-kind handle throws
+  // loudly; release of an unknown handle returns 0
+  // (ee_on returns the emitter handle itself, so the
+  // same number can be released twice, Node shape).
+  const jsHandles = new Map();
+  let jsNextHandle = 1;
+  const jsCbQueue = [];
+  const jsNewHandle = (v) => {
+    const h = jsNextHandle++;
+    jsHandles.set(h, v);
+    return BigInt(h);
+  };
+  const jsGetHandle = (h, kind, what) => {
+    const v = jsHandles.get(Number(h));
+    if (!v || (kind && v.kind !== kind))
+      throw new Error("sa-wasm: " + what
+        + " bad JS handle: " + h);
+    return v;
+  };
+  const jsReadStr = (p, len, what) => {
+    const [ptr, n] = range(p, len, what);
+    return new TextDecoder("utf-8").decode(
+      memView().subarray(ptr, ptr + n));
+  };
   const libcDefaults = options.defaultHost === false ? {} : {
     memcpy: (dst, src, n) => {
       const [d, len] = range(dst, n, "memcpy dst");
@@ -433,6 +459,144 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
       syncDelayMs(Number(v));
       return 0;
     },
+    // family-npm-handle: EventEmitter shape. max
+    // listeners is the Node default 10; on() appends
+    // and returns the emitter handle; emit() only
+    // enqueues callback events (queue-drain, interp/
+    // OCaml shape), returning the fired count.
+    ee_new: () => jsNewHandle(
+      { kind: "ee", listeners: new Map() }),
+    ee_max_listeners: (self) => {
+      jsGetHandle(self, "ee", "ee_max_listeners");
+      return 10;
+    },
+    ee_on: (self, evPtr, evLen, cb) => {
+      const ee = jsGetHandle(self, "ee", "ee_on");
+      jsGetHandle(cb, "callback", "ee_on cb");
+      const ev = jsReadStr(evPtr, evLen, "ee_on event");
+      if (!ee.listeners.has(ev)) ee.listeners.set(ev, []);
+      ee.listeners.get(ev).push(Number(cb));
+      return BigInt(self);
+    },
+    ee_emit: (self, evPtr, evLen, arg) => {
+      const ee = jsGetHandle(self, "ee", "ee_emit");
+      const cbs = ee.listeners.get(
+        jsReadStr(evPtr, evLen, "ee_emit event")) || [];
+      let fired = 0;
+      for (const cb of cbs) {
+        const v = jsHandles.get(cb);
+        if (v && v.kind === "callback") {
+          jsCbQueue.push({ fn: v.fn, arg: Number(arg) });
+          fired++;
+        }
+      }
+      return fired;
+    },
+    sa_js_make_callback: (fn) => jsNewHandle(
+      { kind: "callback", fn: BigInt(fn) }),
+    sa_js_callback_poll: (fnOut, argcOut, argsOut) => {
+      const [fp] = range(fnOut, 8, "sa_js_callback_poll fn");
+      const [ap] = range(argcOut, 8,
+        "sa_js_callback_poll argc");
+      const [gp] = range(argsOut, 8,
+        "sa_js_callback_poll args");
+      if (!jsCbQueue.length) return 0n;
+      const { fn, arg } = jsCbQueue.shift();
+      const dv = new DataView(
+        instanceRef.exports.memory.buffer);
+      dv.setBigUint64(fp, fn, true);
+      dv.setBigUint64(ap, 1n, true);
+      dv.setFloat64(gp, arg, true);
+      return 1n;
+    },
+    sa_js_value_release: (h) => {
+      jsHandles.delete(Number(h));
+      return 0;
+    },
+    // os.userInfo username: Node os module when loaded,
+    // else USER/USERNAME env, else "user" (browser
+    // fallback disclosed, OCaml glue shape).
+    os_user_info: () => {
+      let username = null;
+      try {
+        if (osMod && osMod.userInfo)
+          username = osMod.userInfo().username;
+      } catch (e) { username = null; }
+      if (!username && typeof process !== "undefined"
+          && process.env)
+        username = process.env.USER || process.env.USERNAME;
+      return jsNewHandle({ kind: "userinfo",
+        username: username || "user" });
+    },
+    // String-out: real length always stored; cap < len
+    // returns 1 with no bytes written (demo contract).
+    ui_username: (self, buf, cap, lenPtr) => {
+      const u = jsGetHandle(self, "userinfo",
+        "ui_username").username;
+      const bytes = new TextEncoder().encode(u);
+      const [lp] = range(lenPtr, 8, "ui_username len");
+      new DataView(instanceRef.exports.memory.buffer)
+        .setBigUint64(lp, BigInt(bytes.length), true);
+      if (!Number.isInteger(Number(cap)) || Number(cap) < 0)
+        throw new Error("sa-wasm: ui_username bad cap: "
+          + cap);
+      if (Number(cap) < bytes.length) return 1;
+      const [bp] = range(buf, bytes.length,
+        "ui_username buf");
+      memView().set(bytes, bp);
+      return 0;
+    },
+    // node:crypto createHash shape, sha256 only, pure
+    // JS digest (no node:crypto, browser-safe). Other
+    // algorithms throw loudly. update returns a fresh
+    // handle over copied chunks (OCaml glue shape).
+    hash_new: (algPtr, algLen) => {
+      const alg = jsReadStr(algPtr, algLen, "hash_new alg");
+      if (alg !== "sha256")
+        throw new Error("sa-wasm: hash_new unsupported"
+          + " alg: " + alg);
+      return jsNewHandle({ kind: "hash", chunks: [] });
+    },
+    hash_update: (self, dataPtr, dataLen) => {
+      const h = jsGetHandle(self, "hash", "hash_update");
+      const [dp, dn] = range(dataPtr, dataLen,
+        "hash_update data");
+      const chunk = memView().slice(dp, dp + dn);
+      return jsNewHandle({ kind: "hash",
+        chunks: [...h.chunks, chunk] });
+    },
+    hash_digest: (self) => {
+      const h = jsGetHandle(self, "hash", "hash_digest");
+      const total = h.chunks.reduce(
+        (a, c) => a + c.length, 0);
+      const all = new Uint8Array(total);
+      let off = 0;
+      for (const c of h.chunks) {
+        all.set(c, off); off += c.length;
+      }
+      return jsNewHandle({ kind: "buffer",
+        bytes: saSha256(all) });
+    },
+    buf_length: (self) => {
+      const v = jsGetHandle(self, null, "buf_length");
+      if (v.kind === "buffer") return v.bytes.length;
+      if (v.kind === "userinfo") return v.username.length;
+      throw new Error("sa-wasm: buf_length bad kind: "
+        + v.kind);
+    },
+    // family-compress: encode/decode/buffer are guest
+    // builtin bodies; only supported is a host face.
+    // Node reports flag bit0 = 1; browser honestly
+    // reports 0 (no host compress face there).
+    sa_std_compress_supported: (outFlags) => {
+      const [p] = range(outFlags, 8,
+        "sa_std_compress_supported out");
+      const isNode = typeof process !== "undefined"
+        && !!(process.versions && process.versions.node);
+      new DataView(instanceRef.exports.memory.buffer)
+        .setBigUint64(p, isNode ? 1n : 0n, true);
+      return 0;
+    },
   };
   const wgTable = new Map();
   let wgNext = 1;
@@ -453,6 +617,63 @@ pub const GLUE_LIBC: &str = r#"  // family-libc: libc memory/string default host
   function syncDelayMs(ms) {
     const end = performance.now() + ms;
     while (performance.now() < end) { /* busy-wait */ }
+  }
+
+  // Pure-JS SHA-256 (FIPS 180-4), browser-safe; used
+  // by hash_digest so no node:crypto is needed.
+  function saSha256(bytes) {
+    const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,
+      0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,
+      0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,
+      0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,
+      0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,
+      0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,
+      0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,
+      0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,
+      0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,
+      0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,
+      0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,
+      0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    let h = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+      0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const bitLen = bytes.length * 8;
+    const total = (((bytes.length + 9 + 63) >> 6) << 6);
+    const msg = new Uint8Array(total);
+    msg.set(bytes); msg[bytes.length] = 0x80;
+    const dv = new DataView(msg.buffer);
+    dv.setUint32(total - 4, bitLen >>> 0);
+    dv.setUint32(total - 8, Math.floor(bitLen / 4294967296));
+    const rr = (x, n) => (x >>> n) | (x << (32 - n));
+    const w = new Uint32Array(64);
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++)
+        w[i] = dv.getUint32(off + 4 * i);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rr(w[i-15],7) ^ rr(w[i-15],18)
+          ^ (w[i-15] >>> 3);
+        const s1 = rr(w[i-2],17) ^ rr(w[i-2],19)
+          ^ (w[i-2] >>> 10);
+        w[i] = (w[i-16] + s0 + w[i-7] + s1) | 0;
+      }
+      let [a,b,c,d,e,f,g,hh] = h;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rr(e,6) ^ rr(e,11) ^ rr(e,25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (hh + S1 + ch + K[i] + w[i]) | 0;
+        const S0 = rr(a,2) ^ rr(a,13) ^ rr(a,22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) | 0;
+        hh = g; g = f; f = e; e = (d + t1) | 0;
+        d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h = [(h[0]+a)|0,(h[1]+b)|0,(h[2]+c)|0,(h[3]+d)|0,
+           (h[4]+e)|0,(h[5]+f)|0,(h[6]+g)|0,(h[7]+hh)|0];
+    }
+    const out = new Uint8Array(32);
+    const odv = new DataView(out.buffer);
+    h.forEach((v, i) => odv.setUint32(4 * i, v >>> 0));
+    return out;
   }
   function checkFree(ptr, what) {
     const p = Number(ptr);

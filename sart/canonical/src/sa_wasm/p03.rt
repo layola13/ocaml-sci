@@ -525,7 +525,16 @@ use std::collections::HashMap;
                 || n == "sa_time_sleep_ms"
                 || n == "sa_time_unix_s"
                 || n == "sa_time_unix_ms"
-                || n == "sa_time_unix_ns";
+                || n == "sa_time_unix_ns"
+                || n == "ee_new" || n == "ee_max_listeners"
+                || n == "ee_on" || n == "ee_emit"
+                || n == "sa_js_make_callback"
+                || n == "sa_js_callback_poll"
+                || n == "sa_js_value_release"
+                || n == "os_user_info" || n == "ui_username"
+                || n == "hash_new" || n == "hash_update"
+                || n == "hash_digest" || n == "buf_length"
+                || n == "sa_std_compress_supported";
             if has_face {
                 if !fd { g.push(','); }
                 fd = false;
