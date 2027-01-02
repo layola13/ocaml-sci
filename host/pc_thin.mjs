@@ -69,7 +69,8 @@ export function createThinHost(pc, app) {
           app.scene.lighting.shadowsEnabled = false;
         });
         get(h).e.addComponent('light', { type: 'omni', shape: pc.LIGHTSHAPE_RECT, falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED });
-      } else get(h).e.addComponent('light', { type: LIGHT[i32(kind)] });
+      } else if (i32(kind) === 2) get(h).e.addComponent('light', { type: 'spot', falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED });
+      else get(h).e.addComponent('light', { type: LIGHT[i32(kind)] });
       return 0n;
     },
     pc_addComponent_camera: ([h]) => { get(h).e.addComponent('camera'); return 0n; },
