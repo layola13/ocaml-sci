@@ -287,59 +287,24 @@ export function createThinHost(pc, app) {
       o.e.render.meshInstances[0].setInstancing(vb);
       return 0n;
     },
-    // RoundedBoxGeometry link: rt supplies radius/colors
-    pc_RoundedBoxGeometry: ([h, radius, seg, yOff, br, bg, bb, tr, tg, tb]) => {
-      const geo = pc.RoundedBoxGeometry ? new pc.RoundedBoxGeometry({ radius: f64(radius), radiusSegments: i32(seg), yOffset: f64(yOff) }) : new pc.BoxGeometry();
-      const colors = [];
-      for (let i = 1; i < geo.positions.length; i += 3) {
-        const t = Math.min(Math.max(geo.positions[i] + f64(yOff), 0), 1);
-        colors.push((f64(br) + (f64(tr) - f64(br)) * t) * 255,
-                    (f64(bg) + (f64(tg) - f64(bg)) * t) * 255,
-                    (f64(bb) + (f64(tb) - f64(bb)) * t) * 255, 255);
-      }
-      geo.colors = colors;
-      const o = get(h);
+    // generic Geometry assembly: rt supplies every vertex/index
+    pc_geo_vertex: ([h, x, y, z, nx, ny, nz, r, g, b]) => {
+      const o = get(h); o.geo = o.geo || { p: [], n: [], c: [], i: [] };
+      o.geo.p.push(f64(x), f64(y), f64(z));
+      o.geo.n.push(f64(nx), f64(ny), f64(nz));
+      o.geo.c.push(f64(r) * 255, f64(g) * 255, f64(b) * 255, 255);
+      return 0n;
+    },
+    pc_geo_index: ([h, a, b, c]) => {
+      get(h).geo.i.push(i32(a), i32(b), i32(c)); return 0n;
+    },
+    pc_geo_mesh: ([h]) => {
+      const o = get(h), geo = new pc.Geometry();
+      geo.positions = o.geo.p; geo.normals = o.geo.n;
+      geo.colors = o.geo.c; geo.indices = o.geo.i;
       o.e.addComponent('render', { type: 'asset' });
       o.mat.diffuseVertexColor = true; o.mat.vertexColorGamma = true; o.mat.update();
       o.e.render.meshInstances = [new pc.MeshInstance(pc.Mesh.fromGeometry(app.graphicsDevice, geo), o.mat, o.e)];
-      return 0n;
-    },
-    // logo chevron mesh link: rt supplies points via pc_logo_point
-    pc_logo_point: ([h, idx, x, y]) => {
-      const o = get(h); o.logoPts = o.logoPts || []; o.logoPts[i32(idx)] = [f64(x), f64(y)];
-      return 0n;
-    },
-    pc_logo_mesh: ([h, size, depth]) => {
-      const pts = get(h).logoPts; if (!pts) return -3n;
-      const positions = [], normals = [], indices = [];
-      for (const sign of [1, -1]) {
-        const pp = pts.map(([x, y]) => [sign * x * f64(size) / 512, sign * y * f64(size) / 512]);
-        const front = positions.length / 3;
-        pp.forEach(([x, y]) => { positions.push(x, y, f64(depth)); normals.push(0, 0, 1); });
-        [0,4,1,0,5,4,1,3,2,1,4,3].forEach(i => indices.push(front + i));
-        pp.forEach(([x0, y0], i) => {
-          const [x1, y1] = pp[(i + 1) % pp.length];
-          const len = Math.hypot(x1 - x0, y1 - y0), wall = positions.length / 3;
-          positions.push(x0, y0, 0, x1, y1, 0, x1, y1, f64(depth), x0, y0, f64(depth));
-          for (let j = 0; j < 4; j++) normals.push((y0 - y1) / len, (x1 - x0) / len, 0);
-          indices.push(wall, wall + 2, wall + 1, wall, wall + 3, wall + 2);
-        });
-      }
-      const geo = new pc.Geometry();
-      geo.positions = positions; geo.normals = normals; geo.indices = indices;
-      get(h).logoMesh = pc.Mesh.fromGeometry(app.graphicsDevice, geo);
-      return 0n;
-    },
-    pc_logo_place: ([h, x, y, z, ex, ey, ez]) => {
-      const src = get(h), e = new pc.Entity();
-      e.addComponent('render', { type: 'asset' });
-      const lm = new pc.StandardMaterial();
-      lm.diffuse.set(1, 0.98, 0.96); lm.emissive.set(1, 0.949, 0.902);
-      lm.emissiveIntensity = 8; lm.glossiness = 0.7; lm.update();
-      e.render.meshInstances = [new pc.MeshInstance(src.logoMesh, lm, e)];
-      e.setLocalPosition(f64(x), f64(y), f64(z));
-      e.setLocalEulerAngles(f64(ex), f64(ey), f64(ez));
-      src.e.addChild(e);
       return 0n;
     },
     pc_log: ([v]) => { console.log('[rt]', i32(v)); return 0n; },

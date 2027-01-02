@@ -57,8 +57,7 @@ pub fn init() -> i32 {
     unsafe { pc_set3(*BODY.lock().unwrap(), 1, 1.0, 0.55, 0.2); }
     unsafe { pc_set(*BODY.lock().unwrap(), 6, 0.75); }
     unsafe { pc_set(*BODY.lock().unwrap(), 15, 0.6); }
-    unsafe { pc_RoundedBoxGeometry(*BODY.lock().unwrap(), 0.22, 12, 0.5,
-        1.0, 0.671, 0.271, 0.941, 0.396, 0.188); }
+    rounded_body(*BODY.lock().unwrap());
     unsafe { pc_addChild(*CUBE.lock().unwrap(), *BODY.lock().unwrap()); }
     let body: i32 = *BODY.lock().unwrap();
     unsafe { pc_logo_point(body, 0, 0.0 - 76.0, 127.0); }
@@ -205,3 +204,87 @@ pub fn tick(dt_micros: i32) -> i32 {
     return 1;
 }
 pub fn main() -> i32 { return 0; }
+
+pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+pub fn sqrt_rt(v: f64) -> f64 {
+    let mut lo: f64 = 0.0;
+    let mut hi: f64 = 2.0;
+    let mut mid: f64 = 1.0;
+    let mut i: i32 = 0;
+    while i < 24 {
+        mid = (lo + hi) * 0.5;
+        if mid * mid < v { lo = mid; } else { hi = mid; }
+        i = i + 1;
+    }
+    return mid;
+}
+// Rounded box generated in rt: 6 faces, grid points projected
+// onto inner box + radius sphere. Gradient vertex colors.
+pub fn rounded_body(body: i32) -> i32 {
+    let n: i32 = 14;
+    let r: f64 = 0.22;
+    let inner: f64 = 0.5 - r;
+    let mut face: i32 = 0;
+    while face < 6 {
+        let base: i32 = face * (n + 1) * (n + 1);
+        let mut j: i32 = 0;
+        while j <= n {
+            let mut i: i32 = 0;
+            while i <= n {
+                let u: f64 = i as f64 / n as f64 * 2.0 - 1.0;
+                let v: f64 = j as f64 / n as f64 * 2.0 - 1.0;
+                let mut x: f64 = 0.0;
+                let mut y: f64 = 0.0;
+                let mut z: f64 = 0.0;
+                if face == 0 { x = u * 0.5; y = v * 0.5; z = 0.5; }
+                if face == 1 { x = 0.0 - u * 0.5; y = v * 0.5; z = 0.0 - 0.5; }
+                if face == 2 { x = 0.5; y = v * 0.5; z = 0.0 - u * 0.5; }
+                if face == 3 { x = 0.0 - 0.5; y = v * 0.5; z = u * 0.5; }
+                if face == 4 { x = u * 0.5; y = 0.5; z = 0.0 - v * 0.5; }
+                if face == 5 { x = u * 0.5; y = 0.0 - 0.5; z = v * 0.5; }
+                let cx: f64 = clamp(x, 0.0 - inner, inner);
+                let cy: f64 = clamp(y, 0.0 - inner, inner);
+                let cz: f64 = clamp(z, 0.0 - inner, inner);
+                let dx: f64 = x - cx;
+                let dy: f64 = y - cy;
+                let dz: f64 = z - cz;
+                let len: f64 = sqrt_rt(dx * dx + dy * dy + dz * dz);
+                let mut nx: f64 = 0.0;
+                let mut ny: f64 = 0.0;
+                let mut nz: f64 = 1.0;
+                if len > 0.0001 {
+                    nx = dx / len; ny = dy / len; nz = dz / len;
+                    x = cx + nx * r; y = cy + ny * r; z = cz + nz * r;
+                }
+                let t: f64 = y + 0.5;
+                let cr: f64 = 1.0 + (0.941 - 1.0) * t;
+                let cg: f64 = 0.671 + (0.396 - 0.671) * t;
+                let cb: f64 = 0.271 + (0.188 - 0.271) * t;
+                unsafe { pc_geo_vertex(body, x, y, z, nx, ny, nz, cr, cg, cb); }
+                i = i + 1;
+            }
+            j = j + 1;
+        }
+        let mut j2: i32 = 0;
+        while j2 < n {
+            let mut i2: i32 = 0;
+            while i2 < n {
+                let a: i32 = base + j2 * (n + 1) + i2;
+                let b: i32 = a + 1;
+                let c: i32 = a + n + 1;
+                let d: i32 = c + 1;
+                unsafe { pc_geo_index(body, a, b, c); }
+                unsafe { pc_geo_index(body, b, d, c); }
+                i2 = i2 + 1;
+            }
+            j2 = j2 + 1;
+        }
+        face = face + 1;
+    }
+    unsafe { pc_geo_mesh(body); }
+    return 0;
+}
