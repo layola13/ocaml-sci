@@ -33552,6 +33552,87 @@ and refcell_try_result ctx (e : expr) recv is_mut base guard_ty =
   (Reg home, Enum_ty rname)
 
 and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
+  (* shardCE: [PartialEq::eq]/[ne] and [PartialOrd::lt]/[le]/
+     [gt]/[ge] on a receiver with no user/derived method of
+     that name desugar to the binary comparison, whose
+     lowering already carries the content semantics (Vec and
+     slice elementwise, String bytes, array, Option/Result,
+     map/set order-insensitive, tuple fieldwise).  This is
+     what a derived [PartialEq] over a type-alias field
+     generates: the parser synthesises the derive before
+     monomorphization expands the alias, so a [Bn = Vec<i64>]
+     field (ococrt Mont) emits [self.mn.eq(other.mn)] with a
+     Vec receiver and no [eq] method anywhere; a directly
+     written [Vec<i64>] field instead gets the elementwise
+     loop from derive synthesis.  User-written [a.eq(&b)] /
+     [a.ne(&b)] / [x.lt(&y)] ride the same desugar.  A
+     struct/enum receiver that does have the method (derived
+     or hand-written) keeps ordinary dispatch, so custom
+     equality is honoured.  Borrow layers on either side
+     ([a.eq(&b)], [r.eq(&b)] with [r: &Vec<_>], derive's
+     owned places) strip to the compared values; [Box]/[Rc]/
+     [Arc] compare through the pointee, as derive synthesis
+     does for a directly written [Box<T>] field.  Where the
+     binary form itself is outside the subset ([Vec] [<],
+     [Option] [<]) the desugar keeps that loud rejection. *)
+  let cmp_desugar =
+    match (mname, args) with
+    | (("eq" | "ne" | "lt" | "le" | "gt" | "ge"), [ arg ]) -> (
+        let op =
+          match mname with
+          | "eq" -> Eq
+          | "ne" -> Ne
+          | "lt" -> Lt
+          | "le" -> Le
+          | "gt" -> Gt
+          | _ -> Ge
+        in
+        let rec strip_ref = function
+          | Ref_ty t | Mut_ref_ty t -> strip_ref t
+          | t -> t
+        in
+        let rec unborrow (x : expr) : expr =
+          match x.edesc with
+          | Borrow inner | Ref inner | Ref_mut inner ->
+              unborrow inner
+          | _ -> x
+        in
+        let deref_wrap (x : expr) : expr =
+          { edesc = Deref x; espan = x.espan }
+        in
+        (* The compared value of one side: syntactic borrows
+           unwrap, a borrowed-typed place derefs, and a
+           [Box]/[Rc]/[Arc] value derefs to its pointee.
+           Returns the expression and its stripped type. *)
+        let side (x : expr) : expr * ty option =
+          let x = unborrow x in
+          match static_ty ctx env x with
+          | Some (Ref_ty _ | Mut_ref_ty _ as ty) ->
+              (deref_wrap x, Some (strip_ref ty))
+          | Some (Box_ty inner) -> (deref_wrap x, Some inner)
+          | Some (Rc_ty ((Rc | Arc), inner)) ->
+              (deref_wrap x, Some inner)
+          | other -> (x, other)
+        in
+        let (recv', recv_ty) = side recv in
+        match recv_ty with
+        | Some (Struct_ty n) | Some (Enum_ty n)
+          when Hashtbl.mem ctx.methods (n, mname) ->
+            None
+        | Some
+            ( Prim _ | Raw_ptr | Vec_ty _ | Slice_ty _
+            | Array_ty _ | Map_ty _ | Set_ty _ | Struct_ty _
+            | Enum_ty _ ) ->
+            let (arg', _) = side arg in
+            Some (op, recv', arg')
+        | _ -> None)
+    | _ -> None
+  in
+  match cmp_desugar with
+  | Some (op, a, b) ->
+      lower_expr ctx env ~expected:None
+        { edesc = Binary (op, a, b); espan = e.espan }
+  | None ->
   (* demo-95/shardN: VecDeque surface over the Vec home:
      [push_front(v)] is [insert(0, v)], [pop_back()] is
      [pop()], [front/back] are [first/last] and
