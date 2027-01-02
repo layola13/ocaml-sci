@@ -957,6 +957,72 @@ pub fn ec_body_ac(name: &str, n: usize) -> Option<String> {
             "  return (uint64_t)(sa_cx_st_utf8_lossy_next((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3, (void *)(uintptr_t)sa_p4));",
         "sa_str_utf8_validate" if n >= 2 =>
             "  return (uint64_t)(sa_cx_st_utf8_validate((void *)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1));",
+        "sa_bytes_buffer_append" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_st_bbuf_append((uint64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2));",
+        "sa_bytes_buffer_append_byte" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_st_bbuf_append_byte((uint64_t)(uintptr_t)sa_p0, (uint64_t)(uintptr_t)sa_p1));",
+        "sa_bytes_buffer_clear" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_st_bbuf_clear((uint64_t)(uintptr_t)sa_p0));",
+        "sa_bytes_buffer_data" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_st_bbuf_data((uint64_t)(uintptr_t)sa_p0));",
+        "sa_bytes_buffer_free" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_st_bbuf_free((uint64_t)(uintptr_t)sa_p0));",
+        "sa_bytes_buffer_len" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_st_bbuf_len((uint64_t)(uintptr_t)sa_p0));",
+        "sa_bytes_buffer_new" if n >= 0 =>
+            "  return (uint64_t)(sa_cx_st_bbuf_new());",
+        "sa_json_as_bool" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_json_get_bool(0, (uint64_t)(uintptr_t)sa_p0, 0, 0, (void *)(uintptr_t)sa_p1));",
+        "sa_json_as_f64" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_json_get_f64(0, (uint64_t)(uintptr_t)sa_p0, 0, 0, (void *)(uintptr_t)sa_p1));",
+        "sa_json_as_i64" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_json_get_i64(0, (uint64_t)(uintptr_t)sa_p0, 0, 0, (void *)(uintptr_t)sa_p1));",
+        "sa_json_object_key_at" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_json_object_key_at((uint64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3));",
+        "sa_json_writer_finish_buffer" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_json_writer_finish_buffer((uint64_t)(uintptr_t)sa_p0));",
+        "sa_json_writer_write_node" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_json_writer_write_ap(7, (uint64_t)(uintptr_t)sa_p0, 0, 0, 0, 0, (uint64_t)(uintptr_t)sa_p1));",
+        "sa_pty_kill" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_pty_kill((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1));",
+        "sa_pty_pid" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_pty_pid((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_pty_read" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_pty_read((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3));",
+        "sa_pty_resize" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_pty_resize((int64_t)(uintptr_t)sa_p0, (int64_t)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2));",
+        "sa_pty_winsize" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_pty_winsize((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (void *)(uintptr_t)sa_p2));",
+        "sa_pty_write" if n >= 4 =>
+            "  return (uint64_t)(sa_cx_pty_write((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2, (void *)(uintptr_t)sa_p3));",
+        "sa_thr_cond_broadcast" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_thr_cond_broadcast((void *)(uintptr_t)sa_p0));",
+        "sa_thr_cond_wait" if n >= 3 =>
+            "  return (uint64_t)(sa_cx_thr_cond_wait((void *)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1, (int64_t)(uintptr_t)sa_p2));",
+        "sa_thr_join" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_thr_join((uint64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_thr_mutex_lock" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_thr_mutex_lock((void *)(uintptr_t)sa_p0));",
+        "sa_thr_mutex_unlock" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_thr_mutex_unlock((void *)(uintptr_t)sa_p0));",
+        "sa_thr_tls_get" if n >= 0 =>
+            "  return (uint64_t)(sa_cx_thr_tls_get());",
+        "sa_thr_tls_set" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_thr_tls_set((uint64_t)sa_p0));",
+        "sa_thread_as_pthread_t" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_tk_pthread_t((uint64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_thread_current_id" if n >= 0 =>
+            "  return (uint64_t)(sa_cx_tk_current_id());",
+        "sa_thread_into_pthread_t" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_tk_pthread_t((uint64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_thread_local_slot" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_tk_local_slot((int64_t)(uintptr_t)sa_p0));",
+        "sa_thread_local_supported" if n >= 1 =>
+            "  return (uint64_t)(sa_cx_tk_local_supported((void *)(uintptr_t)sa_p0));",
+        "sa_thread_raw_pthread_join" if n >= 2 =>
+            "  return (uint64_t)(sa_cx_tk_raw_join((int64_t)(uintptr_t)sa_p0, (void *)(uintptr_t)sa_p1));",
+        "sa_thread_yield_now" if n >= 0 =>
+            "  return (uint64_t)(0);",
         _ => return None,
     };
     Some(format!("  int n_ = {}; (void)n_;\n{}", n, s))
@@ -9276,5 +9342,1036 @@ static SA_UNUSED int32_t sa_cx_tui_supported(void *out) {
   sa_cx_ao_slot32(out, 15);
   return 0;
 }
+"#)
+}
+
+// ruili-sart gap16: sa_bytes7+sa_thr7+sa_thread7+
+// sa_json6+sa_pty6 arms + helpers_ap shard, ported
+// verbatim from OCaml emit_c generated C (head
+// b0c908d); adaptations: sa_cx_fs_i63 -> sa_cx_i63,
+// SA_CX_DATA_MAX -> 1073741824LL, SA_INLINE/TM_POSIX/
+// THR_TS/FUTEX_NR prelude, sa_cx_stage removed
+// (identity), sa_cx_out_ok/sa_reg_add/glock removed
+// (sart no reg/shadow/glock); sa_thread_as/into_
+// pthread_t i32 vs u64 true type alignment
+// registered, semantics unchanged.
+pub fn ec_helpers_ap() -> String {
+    String::from(r#"#ifndef SA_INLINE
+#define SA_INLINE inline
+#endif
+#ifndef SA_CX_TM_POSIX
+#if defined(__unix__) || defined(__APPLE__)
+#define SA_CX_TM_POSIX 1
+#else
+#define SA_CX_TM_POSIX 0
+#endif
+#endif
+#if defined(CLOCK_MONOTONIC)
+#define SA_CX_THR_TS struct timespec
+#define SA_CX_THR_CLOCK_MONO CLOCK_MONOTONIC
+#elif defined(__linux__)
+#ifndef SA_CX_TIMESPEC_DEFINED
+#define SA_CX_TIMESPEC_DEFINED 1
+struct sa_cx_timespec { long tv_sec; long tv_nsec; };
+#endif
+int clock_gettime(int, struct sa_cx_timespec *);
+#define SA_CX_THR_TS struct sa_cx_timespec
+#define SA_CX_THR_CLOCK_MONO 1
+#endif
+#if defined(__linux__)
+long syscall(long, ...);
+#if defined(SYS_futex)
+#define SA_CX_FUTEX_NR SYS_futex
+#elif defined(__x86_64__)
+#define SA_CX_FUTEX_NR 202
+#elif defined(__aarch64__)
+#define SA_CX_FUTEX_NR 98
+#endif
+#endif
+typedef struct { uint64_t h; struct sa_cx_jval *v; int alive; } sa_cx_json_node_ent;
+typedef struct { uint64_t h; struct sa_cx_jwriter *w; int alive; } sa_cx_json_writer_ent;
+typedef struct sa_cx_tk_tl { int64_t key; void *cell; struct sa_cx_tk_tl *next; } sa_cx_tk_tl;
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(_WIN32)
+static _Thread_local sa_cx_tk_tl *sa_cx_tk_tls SA_UNUSED;
+#elif defined(__GNUC__) && !defined(_WIN32)
+static __thread sa_cx_tk_tl *sa_cx_tk_tls SA_UNUSED;
+#else
+static sa_cx_tk_tl *sa_cx_tk_tls SA_UNUSED;
+#endif
+static SA_UNUSED void *sa_cx_tk_local_slot(int64_t key);
+static SA_UNUSED int sa_cx_futex(uint32_t *u, int op, uint32_t v,
+                                 int64_t timeout_ms) {
+#if defined(SA_CX_FUTEX_NR)
+  SA_CX_THR_TS ts;
+  SA_CX_THR_TS *tp = 0;
+  if (timeout_ms >= 0) {
+    ts.tv_sec = (time_t)(timeout_ms / 1000);
+    ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
+    tp = &ts;
+  }
+  return (int)syscall(SA_CX_FUTEX_NR, u, op, v, tp, (void *)0, 0u);
+#else
+  (void)u; (void)op; (void)v; (void)timeout_ms;
+  return -1;
+#endif
+}
+
+/* Shared JSON document parser: a faithful mirror of the
+   interpreter json_parse_document (kind tags 0 null/1 bool/2 i64/
+   3 f64/5 string/6 array/7 object, duplicate keys replace in
+   place keeping first position, depth > 128 rejects, i64
+   overflow falls back to f64, non-finite f64 rejects, string
+   escapes incl. surrogate pairs).  The D-class packed settings
+   arm and the E-class json whole family share this one parser
+   core; packed adds its settings layer on top, json adds the
+   node/buffer/writer/stream/scanner tables below. */
+typedef struct sa_cx_jval {
+  int jk;
+  int jb;
+  int64_t ji;
+  double jf;
+  char *js;
+  uint64_t js_len;
+  struct sa_cx_jval **ja;
+  uint64_t ja_n;
+  char **jo_keys;
+  uint64_t *jo_key_lens;
+  struct sa_cx_jval **jo_vals;
+  uint64_t jo_n;
+} sa_cx_jval;
+static SA_UNUSED int64_t sa_cx_json_assoc_at(sa_cx_jval *obj,
+                                             const char *key,
+                                             uint64_t klen) {
+  for (uint64_t i = 0; i < obj->jo_n; i++)
+    if (obj->jo_key_lens[i] == klen &&
+        memcmp(obj->jo_keys[i], key, (size_t)klen) == 0)
+      return (int64_t)i;
+  return -1;
+}
+typedef struct {
+  uint64_t h;
+  char *data;
+  uint64_t len;
+  int alive;
+} sa_cx_json_buf_ent;
+static sa_cx_json_buf_ent *sa_cx_json_bufs SA_UNUSED;
+static uint64_t sa_cx_json_bufs_n SA_UNUSED;
+static SA_UNUSED char *sa_cx_json_dup(const void *p, uint64_t n) {
+  char *copy = malloc(n ? (size_t)n + 1 : 1);
+  if (n) memcpy(copy, p, (size_t)n);
+  copy[n] = 0;
+  return copy;
+}
+static SA_UNUSED char *sa_cx_json_bytes(void *p, int64_t len,
+                                        uint64_t *len_out) {
+  if (len <= 0) {
+    *len_out = 0;
+    return sa_cx_json_dup("", 0);
+  }
+  if (!p || len > 1073741824LL) return 0;
+  *len_out = (uint64_t)len;
+  return sa_cx_json_dup(p, (uint64_t)len);
+}
+static SA_UNUSED int sa_cx_json_conv_f64(sa_cx_jval *c, double *out) {
+  if (c->jk == 2) { *out = (double)c->ji; return 1; }
+  if (c->jk == 3) {
+    uint64_t bits;
+    memcpy(&bits, &c->jf, sizeof bits);
+    if ((bits & 0x7fffffffffffffffULL) >= 0x7ff0000000000000ULL)
+      return 0;
+    *out = c->jf;
+    return 1;
+  }
+  if (c->jk == 4) {
+    char *tmp = sa_cx_json_dup(c->js, c->js_len);
+    char *end = 0;
+    double f = strtod(tmp, &end);
+    int ok = end && *end == 0 && end != tmp;
+    free(tmp);
+    if (!ok) return 0;
+    uint64_t bits;
+    memcpy(&bits, &f, sizeof bits);
+    if ((bits & 0x7fffffffffffffffULL) >= 0x7ff0000000000000ULL)
+      return 0;
+    *out = f;
+    return 1;
+  }
+  return 0;
+}
+static SA_UNUSED int sa_cx_json_conv_i64(sa_cx_jval *c, int64_t *out) {
+  if (c->jk == 2) { *out = c->ji; return 1; }
+  if (c->jk == 3) {
+    double f = c->jf;
+    uint64_t bits;
+    memcpy(&bits, &f, sizeof bits);
+    if ((bits & 0x7fffffffffffffffULL) >= 0x7ff0000000000000ULL)
+      return 0;
+    /* Float.round f = f, spelled without libm for |f| < 2^63;
+       at exactly 2^63 the interpreter check passes (the literal
+       9223372036854775807.0 rounds to 2^63) and Int64.of_float
+       wraps to INT64_MIN, mirrored explicitly */
+    if (f == 9223372036854775808.0) {
+      *out = (int64_t)0x8000000000000000ULL;
+      return 1;
+    }
+    if (f > 9223372036854775808.0 || f < -9223372036854775808.0)
+      return 0;
+    int64_t iv = (int64_t)f;
+    if ((double)iv != f) return 0;
+    *out = iv;
+    return 1;
+  }
+  if (c->jk == 4) {
+    /* OCaml Int64.of_string: optional sign, 0x/0o/0b, underscores */
+    char *tmp = sa_cx_json_dup(c->js, c->js_len);
+    int64_t v;
+    int ok = 0;
+    /* reuse the 63-bit ocaml_int shape but at 64-bit range */
+    {
+      const char *s = tmp;
+      uint64_t n = c->js_len, i = 0;
+      int neg = 0;
+      if (i < n && (s[i] == '+' || s[i] == '-')) {
+        neg = s[i] == '-';
+        i++;
+      }
+      int base = 10;
+      if (i + 1 < n && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
+        base = 16; i += 2;
+      } else if (i + 1 < n && s[i] == '0' && (s[i + 1] == 'o' || s[i + 1] == 'O')) {
+        base = 8; i += 2;
+      } else if (i + 1 < n && s[i] == '0' && (s[i + 1] == 'b' || s[i + 1] == 'B')) {
+        base = 2; i += 2;
+      }
+      uint64_t acc = 0;
+      int digits = 0;
+      ok = 1;
+      for (; i < n; i++) {
+        char ch = s[i];
+        if (ch == '_') {
+          if (!digits) { ok = 0; break; }
+          continue;
+        }
+        int d;
+        if (ch >= '0' && ch <= '9') d = ch - '0';
+        else if (ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
+        else if (ch >= 'A' && ch <= 'F') d = ch - 'A' + 10;
+        else { ok = 0; break; }
+        if (d >= base) { ok = 0; break; }
+        if (acc > (0xFFFFFFFFFFFFFFFFULL - (uint64_t)d) / (uint64_t)base) {
+          ok = 0; break;
+        }
+        acc = acc * (uint64_t)base + (uint64_t)d;
+        digits++;
+      }
+      if (!digits) ok = 0;
+      uint64_t limit = neg ? 0x8000000000000000ULL
+                           : 0x7fffffffffffffffULL;
+      if (acc > limit) ok = 0;
+      v = neg ? (int64_t)(0 - acc) : (int64_t)acc;
+    }
+    free(tmp);
+    if (!ok) return 0;
+    *out = v;
+    return 1;
+  }
+  return 0;
+}
+static sa_cx_json_node_ent *sa_cx_json_nodes SA_UNUSED;
+static uint64_t sa_cx_json_nodes_n SA_UNUSED;
+static SA_UNUSED sa_cx_jval *sa_cx_json_find_node(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_json_nodes_n; i++)
+    if (sa_cx_json_nodes[i].h == h && sa_cx_json_nodes[i].alive)
+      return sa_cx_json_nodes[i].v;
+  return 0;
+}
+static sa_cx_json_writer_ent *sa_cx_json_writers SA_UNUSED;
+static uint64_t sa_cx_json_writers_n SA_UNUSED;
+static SA_UNUSED sa_cx_jwriter *sa_cx_json_find_writer(uint64_t h) {
+  if ((int64_t)h < 0) return 0;
+  for (uint64_t i = 0; i < sa_cx_json_writers_n; i++)
+    if (sa_cx_json_writers[i].h == h && sa_cx_json_writers[i].alive)
+      return sa_cx_json_writers[i].w;
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_json_i63(int64_t v) {
+  int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
+  if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
+  return r;
+}
+static SA_UNUSED sa_cx_jval *sa_cx_json_obj_child(uint64_t h, void *key,
+                                                  int64_t klen,
+                                                  int empty_code,
+                                                  int32_t *code) {
+  klen = sa_cx_json_i63(klen);
+  uint64_t kn;
+  char *k;
+  sa_cx_jval *v;
+  if (empty_code == 3) {
+    v = sa_cx_json_find_node(h);
+    if (!v || v->jk != 7) {
+      *code = 2;
+      return 0;
+    }
+    k = sa_cx_json_bytes(key, klen, &kn);
+    if (!k || klen == 0) {
+      free(k);
+      *code = 3;
+      return 0;
+    }
+  } else {
+    k = sa_cx_json_bytes(key, klen, &kn);
+    if (!k || klen == 0) {
+      free(k);
+      *code = empty_code;
+      return 0;
+    }
+    v = sa_cx_json_find_node(h);
+    if (!v || v->jk != 7) {
+      free(k);
+      *code = 2;
+      return 0;
+    }
+  }
+  int64_t at = sa_cx_json_assoc_at(v, k, kn);
+  free(k);
+  if (at < 0) {
+    *code = 3;
+    return 0;
+  }
+  return v->jo_vals[at];
+}
+static SA_UNUSED SA_INLINE void sa_cx_slot8(void *p, uint8_t v) {
+  if (p) sa_cx_out_copy(p, &v, 1);
+}
+static SA_UNUSED int32_t sa_cx_json_get_bool(int is_obj, uint64_t h,
+                                             void *key, int64_t klen,
+                                             void *out) {
+  if (!out) return 1;
+  sa_cx_slot8(out, 0);
+  sa_cx_jval *child;
+  if (is_obj) {
+    int32_t code;
+    child = sa_cx_json_obj_child(h, key, klen, 3, &code);
+    if (!child) return code;
+  } else {
+    child = sa_cx_json_find_node(h);
+    if (!child) return 2;
+  }
+  if (child->jk != 1) return 1;
+  sa_cx_slot8(out, child->jb ? 1 : 0);
+  return 0;
+}
+static SA_UNUSED SA_INLINE void sa_cx_slotf64(void *p, double v) {
+  if (p) sa_cx_out_copy(p, &v, 8);
+}
+static SA_UNUSED int32_t sa_cx_json_get_f64(int is_obj, uint64_t h,
+                                            void *key, int64_t klen,
+                                            void *out) {
+  if (!out) return 1;
+  sa_cx_slotf64(out, 0.0);
+  sa_cx_jval *child;
+  if (is_obj) {
+    int32_t code;
+    child = sa_cx_json_obj_child(h, key, klen, 3, &code);
+    if (!child) return code;
+  } else {
+    child = sa_cx_json_find_node(h);
+    if (!child) return 2;
+  }
+  double f;
+  if (!sa_cx_json_conv_f64(child, &f)) return 1;
+  sa_cx_slotf64(out, f);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_json_get_i64(int is_obj, uint64_t h,
+                                            void *key, int64_t klen,
+                                            void *out) {
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  sa_cx_jval *child;
+  if (is_obj) {
+    int32_t code;
+    child = sa_cx_json_obj_child(h, key, klen, 3, &code);
+    if (!child) return code;
+  } else {
+    child = sa_cx_json_find_node(h);
+    if (!child) return 2;
+  }
+  int64_t iv;
+  if (!sa_cx_json_conv_i64(child, &iv)) return 1;
+  sa_cx_slot64(out, iv);
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_json_new_buf(const char *data,
+                                             uint64_t len) {
+  sa_cx_json_bufs = realloc(sa_cx_json_bufs,
+      (sa_cx_json_bufs_n + 1) * sizeof(sa_cx_json_buf_ent));
+  uint64_t h = sa_fs_alloc();
+  sa_cx_json_bufs[sa_cx_json_bufs_n].h = h;
+  sa_cx_json_bufs[sa_cx_json_bufs_n].data = sa_cx_json_dup(data, len);
+  sa_cx_json_bufs[sa_cx_json_bufs_n].len = len;
+  sa_cx_json_bufs[sa_cx_json_bufs_n].alive = 1;
+  sa_cx_json_bufs_n++;
+  return h;
+}
+static SA_UNUSED int32_t sa_cx_json_object_key_at(uint64_t h,
+                                                  int64_t idx,
+                                                  void *out_ptr,
+                                                  void *out_len) {
+  if (!out_ptr || !out_len) return 1;
+  idx = sa_cx_json_i63(idx);
+  sa_cx_slotptr(out_ptr, 0);
+  sa_cx_slot64(out_len, 0);
+  sa_cx_jval *v = sa_cx_json_find_node(h);
+  if (!v || v->jk != 7) return 2;
+  if (idx < 0 || (uint64_t)idx >= v->jo_n) return 3;
+  /* sart: no sa_reg registry (registered) */
+  sa_cx_slotptr(out_ptr, v->jo_keys[idx]);
+  sa_cx_slot64(out_len, v->jo_key_lens[idx]);
+  return 0;
+}
+static SA_UNUSED int sa_cx_json_stringify_pretty(sa_cx_jwriter *w,
+                                                  sa_cx_jbuf *b,
+                                                  sa_cx_jval *v,
+                                                  uint64_t depth) {
+  char tmp[32];
+  switch (v->jk) {
+    case 0: sa_cx_jbuf_puts(b, "null"); return 1;
+    case 1: sa_cx_jbuf_puts(b, v->jb ? "true" : "false"); return 1;
+    case 2:
+      snprintf(tmp, sizeof tmp, "%lld", (long long)v->ji);
+      sa_cx_jbuf_puts(b, tmp);
+      return 1;
+    case 3: return sa_cx_jw_f64_text(w, v->jf, b);
+    case 4: sa_cx_jbuf_putn(b, v->js, v->js_len); return 1;
+    case 5: return sa_cx_json_escape(b, v->js, v->js_len,
+                                     w->esc_unicode);
+    case 6: {
+      sa_cx_jbuf_put(b, '[');
+      for (uint64_t i = 0; i < v->ja_n; i++) {
+        if (w->ws != 0) {
+          if (i) sa_cx_jbuf_put(b, ',');
+          sa_cx_jbuf_put(b, '\n');
+          const char *unit = sa_cx_json_indent_unit(w->ws);
+          for (uint64_t d = 0; d < depth + 1; d++)
+            sa_cx_jbuf_puts(b, unit);
+        } else if (i) sa_cx_jbuf_put(b, ',');
+        if (!sa_cx_json_stringify_pretty(w, b, v->ja[i], depth + 1))
+          return 0;
+      }
+      if (w->ws != 0 && v->ja_n) {
+        sa_cx_jbuf_put(b, '\n');
+        const char *unit = sa_cx_json_indent_unit(w->ws);
+        for (uint64_t d = 0; d < depth; d++) sa_cx_jbuf_puts(b, unit);
+      }
+      sa_cx_jbuf_put(b, ']');
+      return 1;
+    }
+    case 7: {
+      sa_cx_jbuf_put(b, '{');
+      for (uint64_t i = 0; i < v->jo_n; i++) {
+        if (w->ws != 0) {
+          if (i) sa_cx_jbuf_put(b, ',');
+          sa_cx_jbuf_put(b, '\n');
+          const char *unit = sa_cx_json_indent_unit(w->ws);
+          for (uint64_t d = 0; d < depth + 1; d++)
+            sa_cx_jbuf_puts(b, unit);
+        } else if (i) sa_cx_jbuf_put(b, ',');
+        if (!sa_cx_json_escape(b, v->jo_keys[i], v->jo_key_lens[i],
+                               w->esc_unicode))
+          return 0;
+        sa_cx_jbuf_puts(b, w->ws != 0 ? ": " : ":");
+        if (!sa_cx_json_stringify_pretty(w, b, v->jo_vals[i],
+                                         depth + 1))
+          return 0;
+      }
+      if (w->ws != 0 && v->jo_n) {
+        sa_cx_jbuf_put(b, '\n');
+        const char *unit = sa_cx_json_indent_unit(w->ws);
+        for (uint64_t d = 0; d < depth; d++) sa_cx_jbuf_puts(b, unit);
+      }
+      sa_cx_jbuf_put(b, '}');
+      return 1;
+    }
+    default: return 0;
+  }
+}
+static SA_UNUSED uint64_t sa_cx_jw_finish_internal(sa_cx_jwriter *w,
+                                                   int *ok) {
+  if (w->result != 0) {
+    *ok = 1;
+    return w->result;
+  }
+  if (!w->started || !w->complete || w->stack_n != 0) {
+    *ok = 0;
+    return 0;
+  }
+  uint64_t h = sa_cx_json_new_buf(w->buf.buf ? w->buf.buf : "",
+                                  w->buf.len);
+  w->result = h;
+  *ok = 1;
+  return h;
+}
+static SA_UNUSED uint64_t sa_cx_json_writer_finish_buffer(uint64_t h) {
+  sa_cx_jwriter *w = sa_cx_json_find_writer(h);
+  if (!w) return 0;
+  int ok;
+  uint64_t bh = sa_cx_jw_finish_internal(w, &ok);
+  return ok ? bh : 0;
+}
+static SA_UNUSED int32_t sa_cx_json_writer_write_ap(int kind, uint64_t h,
+                                                 int64_t iv, double fv,
+                                                 void *data, int64_t dlen,
+                                                 uint64_t node_h) {
+  sa_cx_jwriter *w = sa_cx_json_writer_of(h);
+  if (!w) return 2;
+  if (w->complete && w->stack_n == 0) return 1;
+  if (kind == 0 || kind == 1) {
+    int has_parent = w->stack_n != 0;
+    int consumed = sa_cx_jw_sep(w);
+    sa_cx_jbuf_put(&w->buf, kind == 0 ? '{' : '[');
+    w->stack = realloc(w->stack, (w->stack_n + 1) * sizeof(int));
+    w->counts = realloc(w->counts, (w->stack_n + 1) * sizeof(uint64_t));
+    w->stack[w->stack_n] = kind == 0 ? 7 : 6;
+    w->counts[w->stack_n] = 0;
+    w->stack_n++;
+    w->started = 1;
+    w->complete = 0;
+    if (has_parent && consumed && w->stack_n >= 2)
+      w->counts[w->stack_n - 2]++;
+    return 0;
+  }
+  sa_cx_jbuf text;
+  text.buf = 0; text.len = 0; text.cap = 0;
+  int ok = 1;
+  char tmp[32];
+  switch (kind) {
+    case 2: sa_cx_jbuf_puts(&text, iv != 0 ? "true" : "false"); break;
+    case 3:
+      snprintf(tmp, sizeof tmp, "%lld", (long long)iv);
+      sa_cx_jbuf_puts(&text, tmp);
+      break;
+    case 4: ok = sa_cx_jw_f64_text(w, fv, &text); break;
+    case 6: sa_cx_jbuf_puts(&text, "null"); break;
+    case 5: {
+      uint64_t n;
+      char *s = sa_cx_json_bytes(data, sa_cx_json_i63(dlen), &n);
+      if (!s) ok = 0;
+      else {
+        ok = sa_cx_jw_string_text(w, s, n, &text);
+        free(s);
+      }
+      break;
+    }
+    default: {
+      sa_cx_jval *v = sa_cx_json_find_node(node_h);
+      if (!v) ok = 0;
+      else ok = sa_cx_json_stringify_pretty(w, &text, v, w->stack_n);
+      break;
+    }
+  }
+  if (!ok) {
+    free(text.buf);
+    return 1;
+  }
+  int consumed = sa_cx_jw_sep(w);
+  sa_cx_jbuf_putn(&w->buf, text.buf ? text.buf : "", text.len);
+  free(text.buf);
+  sa_cx_jw_after_value(w, consumed);
+  return 0;
+}
+
+/* ---- pty ---- */
+typedef struct {
+  uint64_t h;
+  int master;
+  int pid;
+} sa_cx_pty_ent;
+static sa_cx_pty_ent *sa_cx_ptys SA_UNUSED;
+static uint64_t sa_cx_ptys_n SA_UNUSED;
+static SA_UNUSED sa_cx_pty_ent *sa_cx_pty_find(uint64_t h) {
+  int64_t hi = sa_cx_tm_i63(h);
+  uint64_t i;
+  if (hi < 0) return 0;
+  for (i = 0; i < sa_cx_ptys_n; i++)
+    if (sa_cx_ptys[i].h == (uint64_t)hi) return &sa_cx_ptys[i];
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_pty_kill(uint64_t h, uint64_t sig) {
+  sa_cx_pty_ent *e = sa_cx_pty_find(h);
+  if (!e) return 2;
+#if SA_CX_TM_POSIX
+  {
+    static const unsigned char tab[28] = {
+      6,14,8,1,4,2,9,13,3,11,15,10,12,17,
+      18,19,20,21,22,26,27,7,29,31,5,23,24,25 };
+    int32_t s32 = (int32_t)(uint32_t)sig;
+    if (s32 >= -28 && s32 <= -1) s32 = tab[-s32 - 1];
+    return kill(e->pid, (int)s32) == 0 ? 0 : 6;
+  }
+#else
+  (void)sig;
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_pid(uint64_t h, void *out) {
+  sa_cx_pty_ent *e;
+  if (!out) return 1;
+  sa_cx_slot32(out, 0);
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+  sa_cx_slot32(out, (int32_t)e->pid);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_pty_read(uint64_t h, void *buf,
+                                        uint64_t cap, void *out) {
+  sa_cx_pty_ent *e;
+  int64_t c = sa_cx_tm_i63(cap);
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  if (!buf) return 1;
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+  if (c <= 0) return 0;
+  if (0 /* sart: no out_ok */) return 6;
+#if SA_CX_TM_POSIX
+  {
+    long n = read(e->master, buf,
+                  (size_t)(c > 65536 ? 65536 : c));
+    if (n >= 0) {
+      sa_cx_slot64(out, (uint64_t)n);
+      return 0;
+    }
+    if (errno == EIO || errno == EINTR) return 0;
+    return 6;
+  }
+#else
+  return 6;
+#endif
+}
+#ifndef TCSANOW
+#define TCSANOW 0
+#endif
+#ifndef TCSAFLUSH
+#define TCSAFLUSH 2
+#endif
+#ifndef TIOCGWINSZ
+#define TIOCGWINSZ 0x5413
+#endif
+#ifndef TIOCSWINSZ
+#define TIOCSWINSZ 0x5414
+#endif
+#ifndef TIOCSCTTY
+#define TIOCSCTTY 0x540E
+#endif
+typedef struct {
+  unsigned short ws_row;
+  unsigned short ws_col;
+  unsigned short ws_xpixel;
+  unsigned short ws_ypixel;
+} sa_cx_tm_winsz;
+static SA_UNUSED int sa_cx_tm_ioctl_winsz(int fd, int set,
+                                          unsigned int cols,
+                                          unsigned int rows,
+                                          unsigned int *ocols,
+                                          unsigned int *orows) {
+  sa_cx_tm_winsz ws;
+  memset(&ws, 0, sizeof ws);
+  ws.ws_col = (unsigned short)cols;
+  ws.ws_row = (unsigned short)rows;
+  if (ioctl(fd, set ? (unsigned long)TIOCSWINSZ
+                    : (unsigned long)TIOCGWINSZ, &ws) != 0)
+    return -1;
+  if (ocols) *ocols = ws.ws_col;
+  if (orows) *orows = ws.ws_row;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_pty_resize(uint64_t h, uint64_t cols,
+                                          uint64_t rows) {
+  sa_cx_pty_ent *e = sa_cx_pty_find(h);
+  if (!e) return 2;
+#if SA_CX_TM_POSIX
+  return sa_cx_tm_ioctl_winsz(e->master, 1,
+                              (unsigned int)(cols & 0xFFFF),
+                              (unsigned int)(rows & 0xFFFF),
+                              0, 0) == 0 ? 0 : 6;
+#else
+  (void)cols; (void)rows;
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_winsize(uint64_t h, void *ocols,
+                                           void *orows) {
+  sa_cx_pty_ent *e;
+  if (!ocols || !orows) return 1;
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+#if SA_CX_TM_POSIX
+  {
+    unsigned int c = 0, r = 0;
+    if (sa_cx_tm_ioctl_winsz(e->master, 0, 0, 0, &c, &r) != 0)
+      return 6;
+    if (r >= 32768) return 6;
+    *(uint16_t *)ocols = (uint16_t)c;
+    *(uint16_t *)orows = (uint16_t)r;
+    return 0;
+  }
+#else
+  return 6;
+#endif
+}
+static SA_UNUSED int32_t sa_cx_pty_write(uint64_t h,
+                                         const void *buf,
+                                         uint64_t len, void *out) {
+  sa_cx_pty_ent *e;
+  int64_t n = sa_cx_tm_i63(len);
+  int64_t written = 0;
+  int failed = 0;
+  if (!out) return 1;
+  sa_cx_slot64(out, 0);
+  if (!buf) return 1;
+  e = sa_cx_pty_find(h);
+  if (!e) return 2;
+  if (n < 0 || n > 1073741824LL) return 6;
+  if (n == 0) return 0;
+  /* sart: no stage */
+#if SA_CX_TM_POSIX
+  while (written < n && !failed) {
+    long w = write(e->master,
+                   (const unsigned char *)buf + written,
+                   (size_t)(n - written));
+    if (w < 0) {
+      if (errno != EINTR) failed = 1;
+    } else if (w == 0) failed = 1;
+    else written += w;
+  }
+  sa_cx_slot64(out, (uint64_t)written);
+  return failed ? 6 : 0;
+#else
+  return 6;
+#endif
+}
+/* bytes_buffer table over the shared fs_next counter */
+typedef struct {
+  uint64_t h;
+  char *data;
+  int64_t len;
+  int dead;
+} sa_cx_st_bbuf;
+static sa_cx_st_bbuf *sa_cx_st_bbufs SA_UNUSED;
+static uint64_t sa_cx_st_bbufs_n SA_UNUSED;
+static SA_UNUSED sa_cx_st_bbuf *sa_cx_st_bbuf_find(uint64_t h) {
+  uint64_t i;
+  for (i = 0; i < sa_cx_st_bbufs_n; i++)
+    if (sa_cx_st_bbufs[i].h == h && !sa_cx_st_bbufs[i].dead)
+      return &sa_cx_st_bbufs[i];
+  return (sa_cx_st_bbuf *)0;
+}
+static SA_UNUSED int32_t sa_cx_st_bbuf_append(uint64_t h, void *d,
+                                              int64_t len) {
+  sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
+  sa_cx_st_slice s;
+  char *nd;
+  if (!e) return 2;
+  s = sa_cx_st_in(d, len);
+  if (s.bad) return 1;
+  nd = (char *)malloc((size_t)(e->len + s.n > 0 ? e->len + s.n : 1));
+  if (e->len) memcpy(nd, e->data, (size_t)e->len);
+  if (s.n) memcpy(nd + e->len, s.p, (size_t)s.n);
+  e->data = nd;
+  e->len += s.n;
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_st_bbuf_append_byte(uint64_t h, uint64_t b) {
+  char c = (char)(b & 0xFF);
+  return sa_cx_st_bbuf_append(h, &c, 1);
+}
+static SA_UNUSED int32_t sa_cx_st_bbuf_clear(uint64_t h) {
+  sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
+  if (!e) return 2;
+  e->data = (char *)malloc(1);
+  e->len = 0;
+  return 0;
+}
+static SA_UNUSED void *sa_cx_st_bbuf_data(uint64_t h) {
+  sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
+  /* sart: no sa_reg registry (registered) */
+  return e && e->len > 0 ? (void *)e->data : (void *)0;
+}
+static SA_UNUSED int32_t sa_cx_st_bbuf_free(uint64_t h) {
+  sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
+  if (!e) return 2;
+  e->dead = 1;
+  return 0;
+}
+static SA_UNUSED uint64_t sa_cx_st_bbuf_len(uint64_t h) {
+  sa_cx_st_bbuf *e = sa_cx_st_bbuf_find((uint64_t)sa_cx_st_i63((int64_t)h));
+  return e ? (uint64_t)e->len : 0;
+}
+static SA_UNUSED uint64_t sa_cx_st_bbuf_new(void) {
+  uint64_t h = sa_fs_alloc();
+  sa_cx_st_bbuf *e;
+  sa_cx_st_bbufs = (sa_cx_st_bbuf *)realloc(
+      sa_cx_st_bbufs, (size_t)(sa_cx_st_bbufs_n + 1) * sizeof(sa_cx_st_bbuf));
+  e = &sa_cx_st_bbufs[sa_cx_st_bbufs_n++];
+  e->h = h;
+  e->data = (char *)malloc(1);
+  e->len = 0;
+  e->dead = 0;
+  return h;
+}
+static uint32_t sa_cx_thr_null_cond SA_UNUSED;
+static SA_UNUSED int32_t sa_cx_thr_cond_broadcast(void *c) {
+  uint32_t *seq = (uint32_t *)(c ? c : (void *)&sa_cx_thr_null_cond);
+  __atomic_add_fetch(seq, 1u, __ATOMIC_RELEASE);
+  sa_cx_futex(seq, 1, 0x7fffffffu, -1);
+  return 0;
+}
+static uint32_t sa_cx_thr_null_mutex SA_UNUSED;
+static SA_UNUSED int32_t sa_cx_thr_mutex_lock(void *m) {
+  uint32_t *w = (uint32_t *)(m ? m : (void *)&sa_cx_thr_null_mutex);
+  uint32_t exp = 0;
+  if (__atomic_compare_exchange_n(w, &exp, 1u, 0,
+                                  __ATOMIC_ACQUIRE,
+                                  __ATOMIC_RELAXED))
+    return 0;
+  for (;;) {
+    if (__atomic_exchange_n(w, 2u, __ATOMIC_ACQUIRE) == 0)
+      return 0;
+    sa_cx_futex(w, 0, 2u, -1);
+  }
+}
+static SA_UNUSED int32_t sa_cx_thr_mutex_unlock(void *m) {
+  uint32_t *w = (uint32_t *)(m ? m : (void *)&sa_cx_thr_null_mutex);
+  if (__atomic_exchange_n(w, 0u, __ATOMIC_RELEASE) == 2u)
+    sa_cx_futex(w, 1, 1u, -1);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_thr_cond_wait(void *c, void *m,
+                                             int64_t timeout_ms) {
+  uint32_t *seq = (uint32_t *)(c ? c : (void *)&sa_cx_thr_null_cond);
+  uint32_t s0 = __atomic_load_n(seq, __ATOMIC_RELAXED);
+  int32_t rc = 0;
+  sa_cx_thr_mutex_unlock(m);
+  if (timeout_ms < 0) {
+    while (__atomic_load_n(seq, __ATOMIC_RELAXED) == s0)
+      sa_cx_futex(seq, 0, s0, -1);
+  } else {
+#if defined(__linux__) && !defined(_WIN32)
+    SA_CX_THR_TS dl;
+    clock_gettime(SA_CX_THR_CLOCK_MONO, &dl);
+    dl.tv_sec += (time_t)(timeout_ms / 1000);
+    dl.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (dl.tv_nsec >= 1000000000L) {
+      dl.tv_sec++;
+      dl.tv_nsec -= 1000000000L;
+    }
+    for (;;) {
+      SA_CX_THR_TS now;
+      int64_t remain;
+      if (__atomic_load_n(seq, __ATOMIC_RELAXED) != s0) break;
+      clock_gettime(SA_CX_THR_CLOCK_MONO, &now);
+      remain = (int64_t)(dl.tv_sec - now.tv_sec) * 1000
+             + (dl.tv_nsec - now.tv_nsec) / 1000000;
+      if (remain <= 0) { rc = 110; break; }
+      sa_cx_futex(seq, 0, s0, remain);
+    }
+#else
+    rc = 110;
+#endif
+  }
+  sa_cx_thr_mutex_lock(m);
+  return rc;
+}
+static SA_UNUSED int64_t sa_cx_thr_join(uint64_t handle,
+                                          void *outp) {
+#if defined(_WIN32)
+  (void)handle; (void)outp;
+  return -38;
+#else
+  void *ret = (void *)0;
+  int rc = pthread_join((unsigned long)handle, &ret);
+  if (rc != 0) return -(int64_t)rc;
+  if (outp) *(uint64_t *)outp = (uint64_t)(uintptr_t)ret;
+  return 0;
+#endif
+}
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+    && !defined(_WIN32)
+static _Thread_local uint64_t sa_cx_thr_tls SA_UNUSED;
+#elif defined(__GNUC__) && !defined(_WIN32)
+static __thread uint64_t sa_cx_thr_tls SA_UNUSED;
+#else
+static uint64_t sa_cx_thr_tls SA_UNUSED;
+#endif
+static SA_UNUSED uint64_t sa_cx_thr_tls_get(void) {
+  return sa_cx_thr_tls;
+}
+static SA_UNUSED int32_t sa_cx_thr_tls_set(uint64_t v) {
+  sa_cx_thr_tls = v;
+  return 0;
+}
+static SA_UNUSED int64_t sa_cx_tk_current_id(void) {
+#if defined(_WIN32)
+  return (int64_t)SA_CX_TK_PID();
+#elif defined(__linux__) && defined(__x86_64__)
+  return (int64_t)syscall(186);
+#elif defined(__linux__) && defined(__aarch64__)
+  return (int64_t)syscall(178);
+#elif defined(__linux__)
+  return (int64_t)(uintptr_t)pthread_self();
+#else
+  return (int64_t)(uintptr_t)pthread_self();
+#endif
+}
+static SA_UNUSED int64_t sa_cx_tk_i63(int64_t v) {
+  return (int64_t)((uint64_t)v << 1) >> 1;
+}
+static SA_UNUSED void sa_cx_tk_sleep_ns(uint64_t ns) {
+#if SA_CX_HAVE_CLOCK
+  SA_CX_TS req, rem;
+  req.tv_sec = (time_t)(ns / 1000000000ULL);
+  req.tv_nsec = (long)(ns % 1000000000ULL);
+  while (nanosleep(&req, &rem) != 0) req = rem;
+#else
+  (void)ns;
+#endif
+}
+/* residual17 thread table: state 0 running, 1 done,
+   2 joined (done, result retained for raw_join),
+   3 dropped (detached via pthread_drop, self-removes on
+   completion).  detached entries carry h=0 (no handle
+   number consumed) and self-remove on completion.
+   joining claims the single pthread_join; concurrent
+   join/raw_join/drop on a claimed entry poll by handle
+   re-lookup, never through a possibly-freed pointer.
+   created is set under the lock once pthread_create has
+   returned, so a guessed-handle join cannot read a
+   half-written tid.  All fields under sa_cx_glock. */
+typedef struct sa_cx_tk_thread {
+  int64_t h;
+  unsigned long tid;
+  uint64_t entry;
+  uint64_t arg;
+  int64_t result;
+  int state;
+  int detached;
+  int joining;
+  int created;
+  struct sa_cx_tk_thread *next;
+} sa_cx_tk_thread;
+static sa_cx_tk_thread *sa_cx_tk_threads SA_UNUSED;
+static SA_UNUSED sa_cx_tk_thread *sa_cx_tk_thread_find(int64_t h) {
+  sa_cx_tk_thread *t;
+  if (h == 0) return 0;
+  for (t = sa_cx_tk_threads; t; t = t->next)
+    if (t->h == h) return t;
+  return 0;
+}
+static SA_UNUSED int sa_cx_tk_join_claim(int64_t h,
+                                        unsigned long *tid_out) {
+  for (;;) {
+    sa_cx_tk_thread *t;
+    /* sart: no glock (registered) */
+    t = sa_cx_tk_thread_find(sa_cx_tk_i63(h));
+    if (!t || t->state == 3) {
+      /* sart: no gunlock (registered) */
+      return -2;
+    }
+    if (t->state == 1 || t->state == 2) {
+      t->state = 2;
+      /* sart: no gunlock (registered) */
+      return 0;
+    }
+    if (!t->joining && t->created) {
+      t->joining = 1;
+      *tid_out = t->tid;
+      /* sart: no gunlock (registered) */
+      return 1;
+    }
+    /* sart: no gunlock (registered) */
+    sa_cx_tk_sleep_ns(10000);
+  }
+}
+static SA_UNUSED void sa_cx_tk_join_finish(int64_t h, int joined) {
+  sa_cx_tk_thread *t;
+  /* sart: no glock (registered) */
+  t = sa_cx_tk_thread_find(sa_cx_tk_i63(h));
+  if (t) {
+    t->joining = 0;
+    if (joined && t->state == 0) t->state = 2;
+    else if (joined) t->state = 2;
+  }
+  /* sart: no gunlock (registered) */
+}
+static SA_UNUSED void *sa_cx_tk_local_slot_impl(int64_t key) {
+  sa_cx_tk_tl *t;
+  for (t = sa_cx_tk_tls; t; t = t->next)
+    if (t->key == key) return t->cell;
+  t = calloc(1, sizeof *t);
+  if (!t) return 0;
+  t->key = key;
+  t->cell = calloc(1, 8);
+  t->next = sa_cx_tk_tls;
+  sa_cx_tk_tls = t;
+  return t->cell;
+}
+static SA_UNUSED int32_t sa_cx_tk_local_supported(void *out) {
+  if (!out) return -22;
+  sa_cx_slot32(out, 1);
+  return 0;
+}
+static SA_UNUSED void sa_cx_tk_loud_store(void) {
+  fprintf(stderr, "error[Runtime]: store to non-pointer\n");
+  exit(1);
+}
+static SA_UNUSED int32_t sa_cx_tk_pthread_t(uint64_t h, void *out) {
+  if (!out) sa_cx_tk_loud_store();
+  sa_cx_slot64(out, h);
+  return h == 0 ? 2 : 0;
+}
+static SA_UNUSED void sa_cx_tk_thread_unlink(sa_cx_tk_thread *t) {
+  sa_cx_tk_thread **pp = &sa_cx_tk_threads;
+  while (*pp) {
+    if (*pp == t) { *pp = t->next; return; }
+    pp = &(*pp)->next;
+  }
+}
+static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
+  unsigned long tid = 0;
+  int claim, rc;
+  sa_cx_tk_thread *t;
+  int64_t result;
+  if (!out) sa_cx_tk_loud_store();
+  sa_cx_slot32(out, 0);
+  if (raw == 0) return 2;
+  claim = sa_cx_tk_join_claim(raw, &tid);
+  if (claim == -2) return 2;
+  if (claim == 1) {
+#if defined(_WIN32)
+    rc = 0;
+#else
+    rc = pthread_join(tid, 0);
+#endif
+    sa_cx_tk_join_finish(raw, rc == 0);
+    if (rc != 0) return rc;
+  }
+  /* sart: no glock (registered) */
+  t = sa_cx_tk_thread_find(sa_cx_tk_i63(raw));
+  if (!t || t->state == 3) {
+    /* sart: no gunlock (registered) */
+    return 2;
+  }
+  result = t->result;
+  sa_cx_tk_thread_unlink(t);
+  /* sart: no gunlock (registered) */
+  free(t);
+  if (out) sa_cx_slot32(out, (uint32_t)result);
+  return 0;
+}
+
+static SA_UNUSED void *sa_cx_tk_local_slot(int64_t key) { return sa_cx_tk_local_slot_impl(key); }
 "#)
 }
