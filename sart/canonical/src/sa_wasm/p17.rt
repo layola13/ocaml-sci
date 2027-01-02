@@ -43,4 +43,35 @@ pub const GLUE_FDWRITE: &str = r#"  // family-fdwrite: see p17 header. State is
       saLastErrno = 9; return -1n;
     },
     });
+  // family-tls cut2: one-word TLS + yield + bare-fd
+  // close. Main-instance closure state; threaded
+  // workers get their own closure in p11 sysDefaults
+  // (per-thread, main 111 vs worker 777). Single-form
+  // thr_create runs the worker inline on this closure,
+  // so main_tls sees the worker value there --
+  // disclosed difference, threaded exact only (BEAR
+  // ruling). sa_fd_close: virtual table close 0,
+  // unknown/negative -1/EBADF9 (bare-fd shape; the
+  // fd_close face keeps its loud-throw shape).
+  // sa_thr_yield: 0, synchronous model disclosed.
+  let saThrTls = 0n;
+  if (options.defaultHost !== false)
+    Object.assign(libcDefaults, {
+    sa_thr_tls_get: () => saThrTls,
+    sa_thr_tls_set: (v) => { saThrTls = BigInt(v); return 0; },
+    sa_thr_yield: () => {
+      // sched_yield shape: 1ms park where Atomics.wait
+      // is allowed (Node/worker); browser main thread
+      // throws there, caught -- busy yield disclosed.
+      try { Atomics.wait(new Int32Array(
+        new SharedArrayBuffer(4)), 0, 0, 1); }
+      catch (e) {}
+      return 0;
+    },
+    sa_fd_close: (fd) => {
+      const f = Number(fd);
+      if (fdTable.has(f)) { fdTable.delete(f); return 0; }
+      saLastErrno = 9; return -1;
+    },
+    });
 "#;

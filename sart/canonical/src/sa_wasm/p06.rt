@@ -944,7 +944,9 @@ use std::collections::HashMap;
         if name == sa_base::__INTERN_301 { return (41, 1, 1, 2); }
         if name == sa_base::__INTERN_82 { return (42, 0, 0, 2); }
         if name == sa_base::__INTERN_914 { return (42, 0, 0, 2); }
-        if name == sa_base::__INTERN_753 { return (42, 0, 0, 2); }
+        // sa_thr_yield (INTERN_753) is a host face
+        // (p17/p11), not kind42: guest return-0 yield
+        // starved spawned workers in the 464 spin.
         if name == sa_base::__INTERN_380 { return (43, 1, 1, 2); }
         if name == sa_base::__INTERN_651 { return (43, 1, 1, 2); }
         if name == sa_base::__INTERN_251 { return (44, 4, 89, 2); }

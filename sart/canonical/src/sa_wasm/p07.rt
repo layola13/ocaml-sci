@@ -791,6 +791,13 @@ use std::collections::HashMap;
         uleb(&mut code, 1); uleb(&mut code, 2); code.push(TY_I64);
             w_get(&mut code, 0); w_const(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 1);
             w_get(&mut code, 1); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, -22);
+            code.push(0x0f); code.push(0x0b);
+            // claim-once (SA_THR): +24 nonzero = already
+            // joined/detached -> -EINVAL. Non-atomic
+            // check; concurrent double-claim race
+            // disclosed, sequential claim exact (464).
+            w_load(&mut code, 1, 24); code.push(0x50); code.push(0x45);
+            code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, -22);
             code.push(0x0f); code.push(0x0b); w_const(&mut code, 1); w_set(&mut code, 2);
             w_store(&mut code, 1, 24, 2); code.push(0x41); sleb(&mut code, 0);
         code.push(0x0b);
@@ -807,6 +814,9 @@ use std::collections::HashMap;
         uleb(&mut code, 1); uleb(&mut code, 3); code.push(TY_I64);
             w_get(&mut code, 0); w_const(&mut code, 5); code.push(0x10); uleb(&mut code, (base + 78) as u64); w_set(&mut code, 2);
             w_get(&mut code, 2); code.push(0x50); code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, -22);
+            code.push(0x0f); code.push(0x0b);
+            w_load(&mut code, 2, 24); code.push(0x50); code.push(0x45);
+            code.push(0x04); code.push(0x40); code.push(0x41); sleb(&mut code, -22);
             code.push(0x0f); code.push(0x0b); w_load(&mut code, 2, 16); w_set(&mut code, 3);
             w_get(&mut code, 1); code.push(0x50); code.push(0x45); code.push(0x04); code.push(0x40);
             w_store(&mut code, 1, 0, 3); code.push(0x0b); w_const(&mut code, 2); w_set(&mut code, 4);
