@@ -1,0 +1,685 @@
+// sla build flags/project/multi-unit cut (BEAR approved
+// 2027-01-02, new part p07): --emit exe|obj|asm|sa,
+// --debug (as --gdwarf-5, symbols kept, still in-memory
+// SA), --strip (density re-exec already done upstream +
+// post-link strip), project config.toml discovery and
+// multi-unit object mode + synthesized runtime unit.
+// --jobs is parsed/validated; units build SERIALLY in
+// sart yet (disclosed, stderr note when jobs > 1).
+use super::*;
+use std::collections::HashMap;
+use sa_base::{capability, release_prov,
+              sa_types, syntax, trap, util};
+use sa_front::{cap_contract, flattener,
+               referee};
+use sa_opt::{constprop_asm, dataflow,
+             dataflow2, dce, inline_asm};
+use sa_emit::{builtins, emit_function,
+              sa_regalloc, ALLOC_OUTLINE_ASM,
+              BUILTIN_EXTERNS_RAW,
+              CLEAR_OUTLINE_ASM,
+              RUNTIME_ALIAS_ASM, TAIL_ASM,
+              USAGE_TEXT, VERSION_STRING};
+use sa_interp::interp;
+use crate::{emit_wasm, sla_front};
+
+pub fn build_tmp(tag: &str, ext: &str) -> String {
+    format!("{}/sa_build_{}_{}{}",
+        match std::env::var(sa_base::__INTERN_1936) {
+            Ok(v) => v,
+            Err(_) => String::from(sa_base::__INTERN_2354) },
+        tag, std::process::id(), ext)
+}
+
+pub fn build_ensure_dir(dir: &str) -> i64 {
+    if dir == "" || dir == "." { return 0; }
+    if std::path::Path::new(dir).is_dir() { return 0; }
+    let argv = vec![String::from("mkdir"),
+        String::from("-p"), String::from(dir)];
+    let rc = run_tool(&argv);
+    if rc != 0 {
+        eprintln!("error: build: cannot create directory {}",
+                  dir);
+        return 1;
+    }
+    0
+}
+
+// Assemble asm text to obj. Debug goes through as
+// --gdwarf-5 (DWARF + symbols); release prefers the
+// in-process emit-obj core, as fallback on reject.
+pub fn build_asm_to_obj(asm: &str, obj: &str,
+                        debug: bool) -> i64 {
+    if debug {
+        let tmp = build_tmp("dbg", ".s");
+        if write_out(&tmp, asm) != 0 { return 1; }
+        let argv = vec![String::from(sa_base::__INTERN_1940),
+            String::from("--gdwarf-5"),
+            String::from(sa_base::__INTERN_1654),
+            String::from(obj), tmp.clone()];
+        let rc = run_tool(&argv);
+        let _ = std::fs::remove_file(&tmp);
+        if rc != 0 {
+            eprintln!("error: build: {}",
+                      tool_error(&argv, rc));
+            return if rc < 0 { 1 } else { rc };
+        }
+        return 0;
+    }
+    match obj_encode::encode_feed_chunk(asm) {
+        Ok((bytes, _stats)) => {
+            match std::fs::write(obj, &bytes) {
+                Ok(_) => 0,
+                Err(e) => {
+                    eprintln!("error: write {}: {}", obj, e);
+                    1
+                }
+            }
+        }
+        Err(rj) => assemble_fallback(asm, obj, &rj.rj_why),
+    }
+}
+
+pub fn build_link(out: &str, objs: &Vec<String>,
+                  strip: bool) -> i64 {
+    let mut argv = vec![String::from("ld"),
+        String::from(sa_base::__INTERN_1654),
+        String::from(out)];
+    let mut i: usize = 0;
+    while i < objs.len() {
+        argv.push(objs[i].clone());
+        i += 1;
+    }
+    let rc = run_tool(&argv);
+    if rc != 0 {
+        eprintln!("error: build: {}", tool_error(&argv, rc));
+        return if rc < 0 { 1 } else { rc };
+    }
+    { let out_c = cstr(out);
+      unsafe { chmod(out_c.as_ptr(), 0o755); } }
+    if strip {
+        let sargv = vec![String::from("strip"),
+            String::from(out)];
+        let src = run_tool(&sargv);
+        if src != 0 {
+            eprintln!("error: build: {}",
+                      tool_error(&sargv, src));
+            return if src < 0 { 1 } else { src };
+        }
+    }
+    0
+}
+
+#[derive(Drop)]
+pub struct BuildCfg {
+    pub emit: String,
+    pub debug: bool,
+    pub strip: bool,
+    pub jobs: i64,
+}
+
+pub fn build_cfg(opts: &Vec<String>,
+                 flags: &Vec<String>,
+                 debug_default: bool)
+    -> Result<BuildCfg, i64> {
+    let emit = match opt_value(opts, "emit") {
+        Some(v) => v,
+        None => String::from("exe"),
+    };
+    let strip = str_contains(flags, "strip")
+        || match std::env::var("SA_STRIP_DENSITY") {
+            Ok(v) => v == "1",
+            Err(_) => false,
+        };
+    let debug = str_contains(flags, "debug")
+        || debug_default;
+    if debug && strip {
+        eprintln!("error: build --debug and --strip are exclusive");
+        return Err(2);
+    }
+    if strip && emit != "exe" {
+        eprintln!("error: build --strip applies to --emit exe only");
+        return Err(2);
+    }
+    let jobs = match opt_value(opts, sa_base::__INTERN_1594) {
+        None => 1,
+        Some(v) => match v.parse::<i64>() {
+            Ok(n) if n >= 1 => n,
+            _ => {
+                eprintln!("error: --jobs expects positive int");
+                return Err(2);
+            }
+        },
+    };
+    if jobs > 1 {
+        eprintln!("[build] jobs={} requested; units built serially in sart yet (disclosed)",
+                  jobs);
+    }
+    Ok(BuildCfg { emit: emit, debug: debug,
+                  strip: strip, jobs: jobs })
+}
+
+pub fn build_out_path(opts: &Vec<String>,
+                      default_out: &str) -> String {
+    match (opt_value(opts, "o"),
+           opt_value(opts, sa_base::__INTERN_1368)) {
+        (Some(o), _) => o,
+        (None, Some(dir)) => format!("{}/{}",
+            dir, basename(default_out)),
+        (None, None) => String::from(default_out),
+    }
+}
+
+// One unit frontend+emit. mode 0 whole, 1 object.
+// Returns (asm, sa_text) or exit code.
+pub fn build_unit_asm(path: &str, mode: i64,
+                      dump_sa: bool, keep_asm: bool)
+    -> Result<(String, String), i64> {
+    let (m, _gas, sa) = match load_sla_module(path) {
+        Ok(v) => v,
+        Err(c) => return Err(c),
+    };
+    if dump_sa {
+        let _ = write_out(
+            &replace_sla_ext(path, sa_base::__INTERN_1626),
+            &sa);
+    }
+    let (asm, _sink_err, _asm_len) =
+        emit_asm_mode(&m, false, mode, &None, None, None);
+    match emit_function::take_emit_error() {
+        Some(msg) => {
+            eprintln!("error: build {}: {}", path, msg);
+            Err(1)
+        }
+        None => {
+            if keep_asm {
+                let _ = write_out(
+                    &replace_sla_ext(path,
+                        sa_base::__INTERN_2111), &asm);
+            }
+            Ok((asm, sa))
+        }
+    }
+}
+
+// Build 1..N .sla units. Single unit whole mode;
+// multi-unit object mode + synthesized runtime unit
+// (builtin externs referenced-but-undefined, same
+// synthesis as emit-runtime) + cross-unit trampolines
+// (extern fn helper() calls plain `helper`, the unit
+// defines sa_f_helper; alias jmp bridges, disclosed).
+pub fn do_build_sla_units(opts: &Vec<String>,
+        flags: &Vec<String>, paths: &Vec<String>,
+        default_out: &str, debug_default: bool) -> i64 {
+    let t0 = now_s();
+    let cfg = match build_cfg(opts, flags, debug_default) {
+        Ok(c) => c,
+        Err(c) => return c,
+    };
+    let dump_sa = str_contains(flags, "dump-sa")
+        || str_contains(flags, "keep-sa");
+    let keep_asm = str_contains(flags, "keep-asm");
+    let single = paths.len() == 1;
+    if (cfg.emit == "asm" || cfg.emit == sa_base::__INTERN_2219)
+        && !single {
+        eprintln!("error: build --emit {} is single-unit only",
+                  cfg.emit);
+        return 2;
+    }
+    // --emit asm|sa: text out, -o - is stdout.
+    if cfg.emit == "asm" || cfg.emit == sa_base::__INTERN_2219 {
+        let (asm, sa) = match build_unit_asm(
+            &paths[0], 0, false, false) {
+            Ok(v) => v,
+            Err(c) => return c,
+        };
+        let text = if cfg.emit == "asm" { asm } else { sa };
+        let default_text = replace_sla_ext(&paths[0],
+            if cfg.emit == "asm" {
+                sa_base::__INTERN_2111
+            } else {
+                sa_base::__INTERN_1626
+            });
+        let out = build_out_path(opts, &default_text);
+        if out == "-" {
+            print!("{}", text);
+            return 0;
+        }
+        if out == paths[0] {
+            eprintln!("error: build: output would overwrite input {}",
+                      paths[0]);
+            return 2;
+        }
+        return write_out(&out, &text);
+    }
+    // --emit obj, multi-unit: one .o per unit in
+    // --out-dir (no link, no runtime synthesis).
+    if cfg.emit == "obj" && !single {
+        let dir = match opt_value(opts,
+            sa_base::__INTERN_1368) {
+            Some(d) => d,
+            None => {
+                eprintln!("error: build --emit obj with multiple units needs --out-dir");
+                return 2;
+            }
+        };
+        if build_ensure_dir(&dir) != 0 { return 1; }
+        let mut i: usize = 0;
+        while i < paths.len() {
+            let (asm, _sa) = match build_unit_asm(
+                &paths[i], 1, dump_sa, keep_asm) {
+                Ok(v) => v,
+                Err(c) => return c,
+            };
+            let obj = format!("{}/{}", dir, basename(
+                &replace_sla_ext(&paths[i],
+                    sa_base::__INTERN_2011)));
+            let rc = build_asm_to_obj(&asm, &obj,
+                                      cfg.debug);
+            if rc != 0 { return rc; }
+            i += 1;
+        }
+        return 0;
+    }
+    let out = build_out_path(opts, default_out);
+    let mut pi: usize = 0;
+    while pi < paths.len() {
+        if out == paths[pi] {
+            eprintln!("error: build: output would overwrite input {}",
+                      paths[pi]);
+            return 2;
+        }
+        pi += 1;
+    }
+    if let Some(dir) = opt_value(opts,
+        sa_base::__INTERN_1368) {
+        if opt_value(opts, "o").is_none()
+            && build_ensure_dir(&dir) != 0 {
+            return 1;
+        }
+    }
+    // Single unit: whole asm -> obj -> ld (or obj out).
+    if single {
+        let (asm, _sa) = match build_unit_asm(
+            &paths[0], 0, dump_sa, keep_asm) {
+            Ok(v) => v,
+            Err(c) => return c,
+        };
+        if cfg.emit == "obj" {
+            return build_asm_to_obj(&asm, &out, cfg.debug);
+        }
+        let tmp_obj = build_tmp("single", ".o");
+        let rc = build_asm_to_obj(&asm, &tmp_obj,
+                                  cfg.debug);
+        if rc != 0 {
+            let _ = std::fs::remove_file(&tmp_obj);
+            return rc;
+        }
+        let objs = vec![tmp_obj.clone()];
+        let rc = build_link(&out, &objs, cfg.strip);
+        let _ = std::fs::remove_file(&tmp_obj);
+        if timing_on() {
+            eprintln!("[timing] build units=1 jobs={} total={:.3}s",
+                      cfg.jobs, now_s() - t0);
+        }
+        return rc;
+    }
+    // Multi-unit exe: object per unit, runtime synthesis,
+    // cross-unit trampolines, one ld. Serial (disclosed).
+    let mut objs: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    while i < paths.len() {
+        let (asm, _sa) = match build_unit_asm(
+            &paths[i], 1, dump_sa, keep_asm) {
+            Ok(v) => v,
+            Err(c) => {
+                cleanup_objs(&objs);
+                return c;
+            }
+        };
+        let obj = build_tmp(&format!("unit{}", i), ".o");
+        let rc = build_asm_to_obj(&asm, &obj, cfg.debug);
+        if rc != 0 {
+            let _ = std::fs::remove_file(&obj);
+            cleanup_objs(&objs);
+            return rc;
+        }
+        objs.push(obj);
+        i += 1;
+    }
+    let mut undef: Vec<String> = Vec::new();
+    let mut defined: Vec<String> = Vec::new();
+    let mut ui: usize = 0;
+    while ui < objs.len() {
+        let (u, d) = elf_undef_defined(&objs[ui]);
+        let mut j: usize = 0;
+        while j < u.len() {
+            if !str_contains(&undef, &u[j]) {
+                undef.push(u[j].clone());
+            }
+            j += 1;
+        }
+        let mut k: usize = 0;
+        while k < d.len() {
+            if !str_contains(&defined, &d[k]) {
+                defined.push(d[k].clone());
+            }
+            k += 1;
+        }
+        ui += 1;
+    }
+    // Runtime unit from referenced-but-undefined builtins.
+    let builtins = builtin_extern_set();
+    let mut wanted: Vec<String> = Vec::new();
+    let mut wi: usize = 0;
+    while wi < undef.len() {
+        let name = &undef[wi];
+        if name != sa_base::__INTERN_2328
+            && !str_contains(&defined, name)
+            && (str_contains(&builtins, name)
+                || name == "sa_heap_alloc"
+                || name == "sa_heap_free"
+                || name == "sa_oom_die") {
+            wanted.push(name.clone());
+        }
+        wi += 1;
+    }
+    wanted.sort();
+    let mut src = String::from("");
+    let mut wj: usize = 0;
+    while wj < wanted.len() {
+        if wanted[wj] == "mmap" {
+            src.push_str("@extern mmap(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64\n");
+        } else {
+            src.push_str(&format!(
+                "@extern {}(x: i64) -> i64\n", wanted[wj]));
+        }
+        wj += 1;
+    }
+    let tmp_sa = build_tmp("runtime", ".sa");
+    if write_out(&tmp_sa, &src) != 0 {
+        cleanup_objs(&objs);
+        return 1;
+    }
+    let (rm, _gas) = load_and_verify(&tmp_sa);
+    let _ = std::fs::remove_file(&tmp_sa);
+    let (rasm, _se, _sl) =
+        emit_asm_mode(&rm, false, 2, &None, None, None);
+    match emit_function::take_emit_error() {
+        Some(msg) => {
+            eprintln!("error: build runtime unit: {}", msg);
+            cleanup_objs(&objs);
+            return 1;
+        }
+        None => {}
+    }
+    let robj = build_tmp("runtime", ".o");
+    let rc = build_asm_to_obj(&rasm, &robj, cfg.debug);
+    if rc != 0 {
+        cleanup_objs(&objs);
+        return rc;
+    }
+    objs.push(robj);
+    // Cross-unit trampolines: undef plain name X with a
+    // defined sa_f_X in some unit.
+    let mut alias = String::from("    .text\n");
+    let mut nalias: i64 = 0;
+    let mut ai: usize = 0;
+    while ai < undef.len() {
+        let name = &undef[ai];
+        let target = format!("sa_f_{}", name);
+        if !str_contains(&defined, name)
+            && str_contains(&defined, &target) {
+            alias.push_str(&format!(
+                "    .globl {}\n{}:\n    jmp {}\n",
+                name, name, target));
+            nalias += 1;
+        }
+        ai += 1;
+    }
+    if nalias > 0 {
+        alias.push_str("    .section .note.GNU-stack,\"\",@progbits\n");
+        let atmp = build_tmp("alias", ".s");
+        if write_out(&atmp, &alias) != 0 {
+            cleanup_objs(&objs);
+            return 1;
+        }
+        let aobj = build_tmp("alias", ".o");
+        let argv = vec![String::from(sa_base::__INTERN_1940),
+            String::from(sa_base::__INTERN_1654),
+            aobj.clone(), atmp.clone()];
+        let arc = run_tool(&argv);
+        let _ = std::fs::remove_file(&atmp);
+        if arc != 0 {
+            eprintln!("error: build: {}",
+                      tool_error(&argv, arc));
+            cleanup_objs(&objs);
+            return 1;
+        }
+        objs.push(aobj);
+    }
+    let rc = build_link(&out, &objs, cfg.strip);
+    cleanup_objs(&objs);
+    if timing_on() {
+        eprintln!("[timing] build units={} jobs={} total={:.3}s",
+                  paths.len(), cfg.jobs, now_s() - t0);
+    }
+    rc
+}
+
+pub fn cleanup_objs(objs: &Vec<String>) {
+    let mut i: usize = 0;
+    while i < objs.len() {
+        let _ = std::fs::remove_file(&objs[i]);
+        i += 1;
+    }
+}
+
+// ---- project discovery / config.toml ----
+
+#[derive(Drop)]
+pub struct Project {
+    pub root: String,
+    pub name: String,
+    pub entry: String,
+    pub units: Vec<String>,
+    pub debug: bool,
+}
+
+pub fn toml_str_value(line: &str) -> Option<String> {
+    let eq = match line.find('=') {
+        Some(e) => e,
+        None => return None,
+    };
+    let v = line[eq + 1..].trim();
+    if v.len() >= 2 && v.starts_with("\"")
+        && v.ends_with("\"") {
+        Some(String::from(&v[1..v.len() - 1]))
+    } else {
+        None
+    }
+}
+
+// Find project root upward from start (dir). Returns
+// (root, config_path) ; config_path empty when only
+// src/main.sla|main.sla marks the root.
+pub fn find_project_root(start: &str)
+    -> Option<(String, String)> {
+    let mut dir = if start == "." {
+        flattener::getcwd()
+    } else if start.starts_with("/") {
+        String::from(start)
+    } else {
+        join_path(&flattener::getcwd(), start)
+    };
+    loop {
+        for name in [sa_base::__INTERN_2248,
+                     sa_base::__INTERN_2220,
+                     sa_base::__INTERN_2395, "sla.mod"] {
+            let cand = join_path(&dir, name);
+            if std::path::Path::new(&cand).exists() {
+                return Some((dir, cand));
+            }
+        }
+        if std::path::Path::new(&join_path(&dir,
+                sa_base::__INTERN_1751)).exists()
+            || std::path::Path::new(&join_path(&dir,
+                sa_base::__INTERN_1709)).exists() {
+            return Some((dir, String::from("")));
+        }
+        let parent = dirname_of(&dir);
+        if parent == dir || parent == "" {
+            return None;
+        }
+        dir = parent;
+    }
+}
+
+pub fn load_project(root: &str, config: &str)
+    -> Result<Project, i64> {
+    let mut name = basename(root);
+    if name == "" || name == "/" {
+        name = String::from("app");
+    }
+    let mut entry = String::from("");
+    let mut units: Vec<String> = Vec::new();
+    let mut debug = false;
+    let mut version = String::from("");
+    let mut epoch: i64 = -1;
+    if config != "" {
+        let text = match std::fs::read_to_string(config) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("error: build: cannot read {}: {}",
+                          config, e);
+                return Err(2);
+            }
+        };
+        for raw in text.split('\n') {
+            let line = raw.trim();
+            if line.starts_with("name") {
+                if let Some(v) = toml_str_value(line) {
+                    name = v;
+                }
+            } else if line.starts_with("entry") {
+                if let Some(v) = toml_str_value(line) {
+                    entry = v;
+                }
+            } else if line.starts_with("units") {
+                // units = ["a.sla", "b.sla"] single line
+                let mut rest = line;
+                loop {
+                    let open = match rest.find('"') {
+                        Some(o) => o,
+                        None => break,
+                    };
+                    let after = &rest[open + 1..];
+                    let close = match after.find('"') {
+                        Some(c) => c,
+                        None => break,
+                    };
+                    units.push(String::from(
+                        &after[0..close]));
+                    rest = &after[close + 1..];
+                }
+            } else if line.starts_with("debug") {
+                if line.contains("true") { debug = true; }
+            } else if line.starts_with("sla_version") {
+                if let Some(v) = toml_str_value(line) {
+                    version = v;
+                }
+            } else if line.starts_with("sla_epoch") {
+                if let Some(eq) = line.find('=') {
+                    let v = line[eq + 1..].trim();
+                    match v.parse::<i64>() {
+                        Ok(n) => epoch = n,
+                        Err(_) => {}
+                    }
+                }
+            }
+        }
+    }
+    // Version/epoch gate (docs/BUILD.md): compiler is
+    // 0.1.0+epoch1; mismatch loud rc2, no fallback.
+    let expect_v = match std::env::var(
+        "SLA_EXPECT_VERSION") {
+        Ok(v) => v,
+        Err(_) => version.clone(),
+    };
+    if expect_v != "" && expect_v != "0.1.0" {
+        eprintln!("error: build: sla_version {} does not match compiler 0.1.0",
+                  expect_v);
+        return Err(2);
+    }
+    let expect_e = match std::env::var("SLA_EXPECT_EPOCH") {
+        Ok(v) => match v.parse::<i64>() {
+            Ok(n) => n,
+            Err(_) => -2,
+        },
+        Err(_) => epoch,
+    };
+    if expect_e != -1 && expect_e != 1 {
+        eprintln!("error: build: sla_epoch {} does not match compiler epoch 1",
+                  expect_e);
+        return Err(2);
+    }
+    if entry == "" {
+        if std::path::Path::new(&join_path(root,
+                sa_base::__INTERN_1751)).exists() {
+            entry = String::from(sa_base::__INTERN_1751);
+        } else {
+            entry = String::from(sa_base::__INTERN_1709);
+        }
+    }
+    Ok(Project { root: String::from(root), name: name,
+                 entry: entry, units: units,
+                 debug: debug })
+}
+
+pub fn do_build_project(opts: &Vec<String>,
+        flags: &Vec<String>, root: &str,
+        config: &str) -> i64 {
+    let proj = match load_project(root, config) {
+        Ok(p) => p,
+        Err(c) => return c,
+    };
+    let mut paths: Vec<String> = Vec::new();
+    if !proj.units.is_empty() {
+        let mut i: usize = 0;
+        while i < proj.units.len() {
+            let p = if proj.units[i].starts_with("/") {
+                proj.units[i].clone()
+            } else {
+                join_path(&proj.root, &proj.units[i])
+            };
+            if !std::path::Path::new(&p).exists() {
+                eprintln!("error: build: project unit missing: {}",
+                          p);
+                return 2;
+            }
+            paths.push(p);
+            i += 1;
+        }
+    } else {
+        let p = if proj.entry.starts_with("/") {
+            proj.entry.clone()
+        } else {
+            join_path(&proj.root, &proj.entry)
+        };
+        if !std::path::Path::new(&p).exists() {
+            eprintln!("error: build: project entry missing: {}",
+                      p);
+            return 2;
+        }
+        paths.push(p);
+    }
+    let target = join_path(&proj.root, "target");
+    let default_out = format!("{}/{}", target, proj.name);
+    if opt_value(opts, "o").is_none()
+        && opt_value(opts, sa_base::__INTERN_1368).is_none()
+        && opt_value(opts, "emit").is_none() {
+        if build_ensure_dir(&target) != 0 { return 1; }
+    }
+    do_build_sla_units(opts, flags, &paths,
+                       &default_out, proj.debug)
+}
