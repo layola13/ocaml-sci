@@ -12058,6 +12058,26 @@ pub fn ej_pair_helper_wide_enabled() -> bool {
     }
 }
 
+// port46: triple-call helper + one more wide
+// pair pass after it. sim on connect45: triple
+// K40 raw -17,840 gzip9 -5,674 brotli11 -1,304;
+// triple K40 then wide pair K40 stacked raw
+// -41,584 gzip9 -7,662 brotli11 -1,185
+// three-negative, stdout byte-identical, runtime
+// noise. Same statement-position,
+// defined+unshadowed and short-arg proofs as
+// port44/45 (arity-generalized machine; arity-2
+// key/selection unchanged). Triple vars cap 16
+// (pair stays 8), selection cap 40 min 20;
+// pair repeat cap 40 min 50.
+// SA_JS_TRIPLE_HELPER=0 restores port45 verbatim.
+pub fn ej_triple_helper_enabled() -> bool {
+    match std::env::var("SA_JS_TRIPLE_HELPER") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    }
+}
+
 pub fn ej_ph_push_unique(names: &mut Vec<String>, name: &str) {
     if !names.contains(&name.to_string()) {
         names.push(name.to_string());
@@ -12093,6 +12113,7 @@ pub fn ej_ph_parse_call(
     i: usize,
     vars: &mut Vec<String>,
     wide: bool,
+    var_cap: usize,
 ) -> (usize, usize, String, usize, usize) {
     let n = b.len();
     let mut j = i;
@@ -12151,7 +12172,7 @@ pub fn ej_ph_parse_call(
                 slot += 1;
             }
             if !found {
-                if vars.len() >= 8 {
+                if vars.len() >= var_cap {
                     return (0, 0, String::new(), 0, 0);
                 }
                 slot = vars.len();
@@ -12195,42 +12216,60 @@ pub fn ej_ph_parse_call(
     (i, name_hi, pat, argc, j + 1)
 }
 
-// Parse F(args);G(args); at i. Returns
-// (f, g, key, vars, end); end==0 on failure.
+// Parse F(args);G(args);... (arity calls) at i.
+// Returns (names, key, vars, end, first_end);
+// end==0 on failure. Arity-2 key keeps the
+// port44 F|G|na|pat form verbatim; arity-3 key
+// is F|G|H|na,nb|pat.
 pub fn ej_ph_parse(
     text: &str,
     b: &[u8],
     i: usize,
     wide: bool,
-) -> (String, String, String, Vec<String>, usize, usize) {
+    arity: usize,
+) -> (Vec<String>, String, Vec<String>, usize, usize) {
+    let var_cap = if arity > 2 { 16 } else { 8 };
     let mut vars: Vec<String> = Vec::new();
-    let p1 = ej_ph_parse_call(text, b, i, &mut vars, wide);
-    if p1.4 == 0 {
-        return (String::new(), String::new(), String::new(),
-            vars, 0, 0);
+    let mut names: Vec<String> = Vec::new();
+    let mut argcs: Vec<usize> = Vec::new();
+    let mut pat = String::new();
+    let mut j = i;
+    let mut first_end: usize = 0;
+    let mut k: usize = 0;
+    while k < arity {
+        if k > 0 {
+            while j < b.len() && b[j] == 32 {
+                j += 1;
+            }
+            if j >= b.len() || !ej_is_ident_start(b[j]) {
+                return (names, String::new(), vars, 0, 0);
+            }
+        }
+        let p = ej_ph_parse_call(
+            text, b, j, &mut vars, wide, var_cap);
+        if p.4 == 0 {
+            return (names, String::new(), vars, 0, 0);
+        }
+        if k == 0 {
+            first_end = p.4;
+        }
+        names.push(text[p.0..p.1].to_string());
+        argcs.push(p.3);
+        if !pat.is_empty() && !p.2.is_empty() {
+            pat.push_str(",");
+        }
+        pat.push_str(&p.2);
+        j = p.4;
+        k += 1;
     }
-    let mut j = p1.4;
-    while j < b.len() && b[j] == 32 {
-        j += 1;
-    }
-    if j >= b.len() || !ej_is_ident_start(b[j]) {
-        return (String::new(), String::new(), String::new(),
-            vars, 0, 0);
-    }
-    let p2 = ej_ph_parse_call(text, b, j, &mut vars, wide);
-    if p2.4 == 0 {
-        return (String::new(), String::new(), String::new(),
-            vars, 0, 0);
-    }
-    let f = text[p1.0..p1.1].to_string();
-    let g = text[p2.0..p2.1].to_string();
-    let mut pat = p1.2.clone();
-    if p1.3 > 0 && p2.3 > 0 {
-        pat.push_str(",");
-    }
-    pat.push_str(&p2.2);
-    let key = format!("{}|{}|{}|{}", f, g, p1.3, pat);
-    (f, g, key, vars, p2.4, p1.4)
+    let key = if arity == 2 {
+        format!("{}|{}|{}|{}", names[0], names[1],
+            argcs[0], pat)
+    } else {
+        format!("{}|{}|{}|{},{}|{}", names[0], names[1],
+            names[2], argcs[0], argcs[1], pat)
+    };
+    (names, key, vars, j, first_end)
 }
 
 // Collect declarator names after let/var/const
@@ -12616,6 +12655,7 @@ pub fn ej_ph_walk(
     selected: &Vec<(String, String)>,
     rewrite: bool,
     wide: bool,
+    arity: usize,
 ) -> (String, Vec<String>) {
     let b = text.as_bytes();
     let n = b.len();
@@ -12684,16 +12724,24 @@ pub fn ej_ph_walk(
                 fi += 1;
             }
             if stmt_pos && !in_for {
-                let parsed = ej_ph_parse(text, b, i, wide);
-                if parsed.4 > 0
-                    && ej_ph_contains_sorted(defined, &parsed.0)
-                    && ej_ph_contains_sorted(defined, &parsed.1)
-                    && !ej_ph_contains_sorted(shadowed, &parsed.0)
-                    && !ej_ph_contains_sorted(shadowed, &parsed.1)
-                {
+                let parsed = ej_ph_parse(
+                    text, b, i, wide, arity);
+                let mut names_ok = parsed.3 > 0;
+                let mut ni: usize = 0;
+                while names_ok && ni < parsed.0.len() {
+                    if !ej_ph_contains_sorted(
+                        defined, &parsed.0[ni])
+                        || ej_ph_contains_sorted(
+                            shadowed, &parsed.0[ni])
+                    {
+                        names_ok = false;
+                    }
+                    ni += 1;
+                }
+                if names_ok {
                     if !rewrite {
-                        keys.push(parsed.2.clone());
-                        i = parsed.5;
+                        keys.push(parsed.1.clone());
+                        i = parsed.4;
                         prev_sig = 59;
                         prev_word = String::new();
                         last = 2;
@@ -12704,7 +12752,7 @@ pub fn ej_ph_walk(
                     let mut helper = String::new();
                     let mut si: usize = 0;
                     while si < selected.len() {
-                        if selected[si].0.as_str() == parsed.2.as_str()
+                        if selected[si].0.as_str() == parsed.1.as_str()
                         {
                             helper = selected[si].1.clone();
                         }
@@ -12715,16 +12763,16 @@ pub fn ej_ph_walk(
                         out.push_str(&helper);
                         out.push_str("(");
                         let mut vi: usize = 0;
-                        while vi < parsed.3.len() {
+                        while vi < parsed.2.len() {
                             if vi > 0 {
                                 out.push_str(",");
                             }
-                            out.push_str(&parsed.3[vi]);
+                            out.push_str(&parsed.2[vi]);
                             vi += 1;
                         }
                         out.push_str(");");
-                        pos = parsed.4;
-                        i = parsed.4;
+                        pos = parsed.3;
+                        i = parsed.3;
                         prev_sig = 59;
                         prev_word = String::new();
                         last = 2;
@@ -12833,11 +12881,19 @@ pub fn ej_ph_walk(
 }
 
 pub fn ej_pair_helper(text: &str) -> String {
-    ej_ph_run(text, false, 12, 400)
+    ej_ph_run(text, false, 12, 400, 2)
 }
 
 pub fn ej_pair_helper_wide(text: &str) -> String {
-    ej_ph_run(text, true, 40, 100)
+    ej_ph_run(text, true, 40, 100, 2)
+}
+
+pub fn ej_triple_helper(text: &str) -> String {
+    ej_ph_run(text, true, 40, 20, 3)
+}
+
+pub fn ej_pair_helper_wide_repeat(text: &str) -> String {
+    ej_ph_run(text, true, 40, 50, 2)
 }
 
 pub fn ej_ph_run(
@@ -12845,6 +12901,7 @@ pub fn ej_ph_run(
     wide: bool,
     cap: usize,
     min_count: i64,
+    arity: usize,
 ) -> String {
     let b = text.as_bytes();
     let n = b.len();
@@ -12868,7 +12925,7 @@ pub fn ej_ph_run(
     let empty_sel: Vec<(String, String)> = Vec::new();
     let counted = ej_ph_walk(
         text, &defined, &shadowed, &empty_sel, false,
-        wide);
+        wide, arity);
     let mut keys = counted.1.clone();
     if keys.is_empty() {
         return text.to_string();
@@ -12944,7 +13001,7 @@ pub fn ej_ph_run(
     }
     let rewritten = ej_ph_walk(
         text, &defined, &shadowed, &selected, true,
-        wide);
+        wide, arity);
     let mut out = rewritten.0.clone();
     // Append helper definitions.
     out.push_str("\n");
@@ -12962,17 +13019,23 @@ pub fn ej_ph_run(
             }
             p += 1;
         }
-        let f = &key[0..bars[0]];
-        let g = &key[bars[0] + 1..bars[1]];
-        let na_str = &key[bars[1] + 1..bars[2]];
-        let mut na: usize = 0;
-        let nb = na_str.as_bytes();
-        let mut q: usize = 0;
-        while q < nb.len() {
-            na = na * 10 + (nb[q] - 48) as usize;
-            q += 1;
+        // Segments: names..., argc spec, pat.
+        // Arity 2 spec is na; arity 3 is na,nb.
+        let nseg = bars.len() + 1;
+        let mut segs: Vec<String> = Vec::new();
+        let mut gi: usize = 0;
+        while gi < nseg {
+            let lo = if gi == 0 { 0 } else { bars[gi - 1] + 1 };
+            let hi = if gi + 1 < nseg {
+                bars[gi]
+            } else {
+                key.len()
+            };
+            segs.push(key[lo..hi].to_string());
+            gi += 1;
         }
-        let pat = &key[bars[2] + 1..key.len()];
+        let pat = segs[nseg - 1].clone();
+        let spec = segs[nseg - 2].clone();
         // Split pat on commas.
         let mut entries: Vec<String> = Vec::new();
         if !pat.is_empty() {
@@ -12987,34 +13050,65 @@ pub fn ej_ph_run(
                 r += 1;
             }
         }
-        let mut max_slot: i64 = -1;
-        let mut args1 = String::new();
-        let mut args2 = String::new();
-        let mut ei: usize = 0;
-        while ei < entries.len() {
-            let e = &entries[ei];
-            let eb = e.as_bytes();
-            let rendered = if eb[0] == 118 {
-                let slot = (eb[1] - 48) as i64;
-                if slot > max_slot {
-                    max_slot = slot;
-                }
-                format!("{}", (97 + slot as u8) as char)
+        // Argc per call; last call takes the rest.
+        let mut argcs: Vec<usize> = Vec::new();
+        let sb2 = spec.as_bytes();
+        let mut cur: usize = 0;
+        let mut q: usize = 0;
+        while q <= sb2.len() {
+            if q == sb2.len() || sb2[q] == 44 {
+                argcs.push(cur);
+                cur = 0;
             } else {
-                e[1..e.len()].to_string()
-            };
-            if ei < na {
-                if ei > 0 {
-                    args1.push_str(",");
-                }
-                args1.push_str(&rendered);
-            } else {
-                if ei > na {
-                    args2.push_str(",");
-                }
-                args2.push_str(&rendered);
+                cur = cur * 10 + (sb2[q] - 48) as usize;
             }
-            ei += 1;
+            q += 1;
+        }
+        let mut used: usize = 0;
+        let mut ai: usize = 0;
+        while ai < argcs.len() {
+            used += argcs[ai];
+            ai += 1;
+        }
+        argcs.push(entries.len() - used);
+        let mut max_slot: i64 = -1;
+        let mut body = String::new();
+        let mut ei: usize = 0;
+        let mut call_i: usize = 0;
+        while call_i < arity {
+            if call_i > 0 {
+                body.push_str(";");
+            }
+            body.push_str(&segs[call_i]);
+            body.push_str("(");
+            let mut ai2: usize = 0;
+            while ai2 < argcs[call_i] {
+                if ai2 > 0 {
+                    body.push_str(",");
+                }
+                let e = &entries[ei];
+                let eb = e.as_bytes();
+                if eb[0] == 118 {
+                    let mut slot: i64 = 0;
+                    let mut d: usize = 1;
+                    while d < eb.len() {
+                        slot = slot * 10
+                            + (eb[d] - 48) as i64;
+                        d += 1;
+                    }
+                    if slot > max_slot {
+                        max_slot = slot;
+                    }
+                    body.push_str(&format!(
+                        "{}", (97 + slot as u8) as char));
+                } else {
+                    body.push_str(&e[1..e.len()]);
+                }
+                ei += 1;
+                ai2 += 1;
+            }
+            body.push_str(")");
+            call_i += 1;
         }
         let mut params = String::new();
         let mut s2: i64 = 0;
@@ -13027,8 +13121,7 @@ pub fn ej_ph_run(
             s2 += 1;
         }
         out.push_str(&format!(
-            "function {}({}){{{}({});{}({})}}",
-            helper, params, f, args1, g, args2));
+            "function {}({}){{{}}}", helper, params, body));
         si += 1;
     }
     out

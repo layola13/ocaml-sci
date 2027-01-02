@@ -4583,9 +4583,16 @@ pub fn ej_emit_module(m: &syntax::Module, cjs: bool)
         stripped
     };
     // port45: wide-name pair helper (see sa_ej_b).
-    if ej_pair_helper_wide_enabled() {
-        Ok(ej_pair_helper_wide(&paired))
+    let wide_done = if ej_pair_helper_wide_enabled() {
+        ej_pair_helper_wide(&paired)
     } else {
-        Ok(paired)
+        paired
+    };
+    // port46: triple helper + wide pair repeat.
+    if ej_triple_helper_enabled() {
+        Ok(ej_pair_helper_wide_repeat(
+            &ej_triple_helper(&wide_done)))
+    } else {
+        Ok(wide_done)
     }
 }
