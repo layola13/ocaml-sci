@@ -50,13 +50,13 @@ function highlight(src){
       '<span class="fn">'+fn+'</span>')).join('\n');
 }
 async function showCode(){
-  const r = await fetch('./examples/src/examples/' + cur + '/' + curFile);
+  const r = await fetch('./examples/src/examples/' + cur + '/' + curFile + '?v=' + Date.now());
   code.innerHTML = r.ok ? highlight(await r.text()) : '(not ported yet)';
 }
 function select(path, el){
   cur = path;
   document.querySelectorAll('.item').forEach(i=>i.classList.toggle('on', i===el));
-  frame.src = './examples/src/examples/' + path + '/?embed=1';
+  frame.src = './examples/src/examples/' + path + '/?embed=1&v=' + Date.now();
   location.hash = '#/' + path;
   showCode();
 }
